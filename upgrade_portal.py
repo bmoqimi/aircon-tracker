@@ -3,6 +3,7 @@ import ipaddress
 import json
 from pathlib import Path
 import sys
+import socket
 import time
 from urllib.error import HTTPError
 
@@ -97,28 +98,41 @@ def watcher():
 
 def listeners():
     result = {}
+    lan = background.lan_address()
     for c in psutil.net_connections(kind="tcp"):
         if c.status != psutil.CONN_LISTEN or c.laddr.port not in (18793, *READERS):
             continue
         host, port = c.laddr
+        if isinstance(host, bytes):
+            host = host.decode("ascii")
+        address = ipaddress.ip_address(host)
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            host = str(address.ipv4_mapped)
+        # Reader servers bind only to IPv4 loopback. Another interface may
+        # independently use the same port. Never select its owner by port.
+        if port in READERS and host != LOCAL:
+            continue
+        if port == 18793 and host not in (LOCAL, lan):
+            if host == "0.0.0.0":
+                raise Blocked("Wildcard listener on port 18793. Cannot safely bind the portal.")
+            continue
         if not c.pid:
             raise Blocked("Cannot identify a port owner.")
         p = psutil.Process(c.pid)
-        candidates = []
-        if host == LOCAL and port in READERS:
+        if port in READERS:
             candidates = [(READERS[port][0], ())]
         elif host == LOCAL:
             candidates = [("tracker.py", ()), ("tracker.py", ("--bridge",))]
-        elif port == 18793 and any(ipaddress.ip_address(host) in n for n in background.PRIVATE):
+        else:
             candidates = [("lan_view.py", (host,)), ("tracker.py", ())]
-        if (host, port) in result:
+        if (host, port) in result and result[host, port] != p:
             raise Blocked(f"Duplicate listener on port {port}.")
         try:
             checks = [mismatch(p, script, args) for script, args in candidates]
         except (psutil.Error, OSError) as exc:
             raise Blocked(f"Cannot inspect port {port}, PID {p.pid} ({type(exc).__name__}).") from exc
         if None not in checks:
-            reason = ", ".join(sorted(set(checks))) or "unexpected network interface"
+            reason = ", ".join(sorted(set(checks)))
             raise Blocked(f"Port {port}, PID {p.pid} failed verification: {reason}.")
         result[host, port] = p
     for (host, port), p in result.items():
@@ -160,8 +174,21 @@ def stop(p):
     p.wait(timeout=10)
 
 
+def check_inventory(running):
+    # Fail before any stop if loopback is reachable but its owner is missing.
+    for port in (18793, *READERS):
+        if (LOCAL, port) in running:
+            continue
+        try:
+            with socket.create_connection((LOCAL, port), timeout=1):
+                raise Blocked(f"Listener on {LOCAL}:{port} missing from verified process list.")
+        except (ConnectionRefusedError, TimeoutError):
+            pass
+
+
 def upgrade():
     running = listeners()
+    check_inventory(running)
     watch = watcher()
     current = (LOCAL, 18793) in running and unified()
     if db_maintenance.maintain()["status"] != "ok":
@@ -193,6 +220,7 @@ def upgrade():
             owner = online.get((LOCAL, 18793))
             if (owner and set(online.values()) == {owner} and "services" in dashboard()
                     and unified() and watcher()):
+                check_inventory(online)
                 print("Verified the dashboard and both reader routes at http://127.0.0.1:18793/")
                 return
         except (OSError, ValueError):
