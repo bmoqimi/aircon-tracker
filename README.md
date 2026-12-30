@@ -2,7 +2,15 @@
 
 Run a local, read-only Mitsubishi Ecodan tracker on Windows. Use the incident button when a fan coil starts blowing cold air. Compare the timestamp with reported operating periods and temperature history. No Home Assistant, equipment control or third-party dashboard is required.
 
-## Start
+## Windows background operation
+
+After preparing the virtual environment, double-click **InstallBackground.cmd** once from the project folder under your normal Windows account. The installer uses a limited, interactive Task Scheduler task called **Aircon Tracker Health**. It starts immediately and at sign-in. A recurring trigger relaunches the monitor if it exits. If Task Scheduler is unavailable the installer tries a per-user Startup shortcut instead. Both use pythonw.exe and check every 30 minutes without a visible console. The PC must be awake and the user signed in.
+
+The background launcher enables a read-only HTTP dashboard on the PC's single private IPv4 address on port 18793 for peers in its /24. Only use this on a trusted network. Another device on that subnet can view readings and export history without a password. With multiple private interfaces, set ECODAN_LAN to the desired local IPv4 before launch. The monitor never changes Windows Firewall. Local loopback remains available for setup and marking.
+
+See private-data/health.json for the latest results and private-data/background.log for rotating logs. Missing web processes restart on the next check. Stale data, blocked ports and expired logins are reported without killing active sessions. MELCloud can restore its saved Windows login. The [Xiaomi](http://127.0.0.1:18794/) and [Smart Life](http://127.0.0.1:18797/) readers need their optional dependencies and a new approval after a restart. To disable automatic start, stop and delete the named task in Task Scheduler or remove the matching shortcut from shell:startup, then sign out.
+
+## Manual start
 
 1. Install 64-bit Python 3.12 or newer with Python on PATH. Clone this repo or extract the source ZIP into a writable folder.
 2. Double-click **Home.cmd** or **Start.cmd**. Both use the fixed dashboard port 18793. If the tracker is already running, the launcher leaves it in place. It prepares the virtual environment and starts the tracker. Leave the console open.
