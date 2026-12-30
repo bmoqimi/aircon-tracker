@@ -8,7 +8,7 @@ h1{font-size:27px;margin:10px 0 24px}
 input,button{box-sizing:border-box;width:100%;padding:12px;border:1px solid #9eb4b6;border-radius:8px;font:inherit;margin:7px 0 16px}
 button{color:white;background:#00695c;border:none;cursor:pointer;font-weight:bold}
 p,output{font-size:14px;color:#42606a}output{display:block;margin:-7px 0 16px}
-</style><main><small>AIRCON TRACKER</small><h1>SERVICE</h1>
+</style><link rel="stylesheet" href="/portal.css"><body class="portal-form"><nav class="portal" aria-label="Portal"><a href="/">Overview</a><a href="/xiaomi/">Xiaomi</a><a href="/smartlife/">Smart Life</a><a href="/#health">Health</a></nav><main><small>AIRCON TRACKER</small><h1>SERVICE</h1>
 <p>MESSAGE</p><form method=post action="/login/SOURCE" autocomplete=off>
 <label>Email<input type=email name=email required autofocus></label>
 <label>Password<input id=p type=password name=password required autocomplete=off></label>

@@ -16,7 +16,7 @@ const ctx=vm.createContext({document:{getElementById,createElement:()=>new Eleme
   getComputedStyle:()=>({getPropertyValue:()=>''})})
 vm.runInContext(script.split('window.onresize=draw;load()')[0],ctx)
 const t=Math.floor(Date.now()/1000)-10
-ctx.fixture={source:'Home',local:true,start:t-3600,end:t,status:'Cloud read OK',active:true,reports:{},
+ctx.fixture={portal:true,source:'Home',local:true,start:t-3600,end:t,status:'Cloud read OK',active:true,reports:{},
   rows:['Space heating','Hot water','Space heating'].map((mode,i)=>({t:t-120+60*i,mode,tank:42})),
   marks:[t-60],points:[{metric:'xiaomi_placement_verified',t:t-180,value:1},{metric:'xiaomi_ceiling_temperature',t:t-90,value:26},{metric:'xiaomi_floor_temperature',t:t-80,value:22},{metric:'weather_humidity',t:t-120,value:65},{metric:'error_event',t:t-90,value:1},{metric:'error_code_E4',t:t-90,value:1},{metric:'flow_temperature',t,value:37},{metric:'return_temperature',t,value:34}]}
 for(const analysis of [undefined,{stats:{dhw_count:1},events:[],incidents:[],daily:[],insights:[]}]){
@@ -86,3 +86,43 @@ assert.match(elements.monitorSummary.textContent,/overdue/)
 vm.runInContext('data.local=false;showMonitor()',ctx)
 assert.equal(elements.monitorPanel.hidden,true)
 console.log('Dashboard smoke checks passed')
+async function checkPortal(){
+  const calls=[]
+  ctx.AbortSignal=AbortSignal
+  ctx.fetch=async path=>{
+    calls.push(path)
+    return {ok:true,json:async()=>path==='/xiaomi/status'?{signed_in:true,paired:true}:{linked:true,selected:0}}
+  }
+  ctx.location.hash='#health'
+  await vm.runInContext('showPortal()',ctx)
+  assert.equal(elements.healthView.hidden,true)
+  assert.equal(elements.navHealth.hidden,true)
+  assert.equal(elements.navXiaomi.href,'#bedroom')
+  assert.equal(elements.navSmart.href,'#fan-coil')
+  assert.deepEqual(calls,[])
+  await vm.runInContext('data={local:true};showPortal()',ctx)
+  assert.equal(elements.upgradeNotice.hidden,false)
+  assert.equal(elements.navHealth.hidden,true)
+  ctx.location.hash=''
+  await vm.runInContext('data=latest=fixture;showPortal()',ctx)
+  assert.equal(elements.upgradeNotice.hidden,true)
+  assert.equal(elements.navXiaomi.href,'/xiaomi/')
+  assert.equal(elements.navSmart.href,'/smartlife/')
+  assert.deepEqual(calls,[])
+  ctx.location.hash='#health'
+  await vm.runInContext('showPortal()',ctx)
+  assert.deepEqual(calls,['/xiaomi/status','/smartlife/status'])
+  assert.equal(elements.healthView.hidden,false)
+  assert.equal(elements.overview.hidden,true)
+  assert.equal(elements.xHealth.textContent,'Sensors paired')
+  assert.equal(elements.slHealth.textContent,'Thermostat selected')
+  ctx.fetch=async()=>({ok:false})
+  await vm.runInContext('showPortal()',ctx)
+  assert.equal(elements.xHealth.textContent,'Status unavailable')
+  ctx.location.hash='#overview'
+  await vm.runInContext('showPortal()',ctx)
+  assert.equal(elements.healthView.hidden,true)
+  assert.equal(elements.overview.hidden,false)
+  assert.doesNotMatch(fs.readFileSync(__dirname+'/overview.html','utf8'),/127\.0\.0\.1:\d+/)
+}
+checkPortal().then(()=>console.log('Portal checks passed')).catch(error=>{console.error(error);process.exitCode=1})

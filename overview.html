@@ -21,30 +21,45 @@ html[data-mode=dark]{color-scheme:dark;--bg:#0e1a20;--paper:#162730;--ink:#ecf7f
 #custom{margin-top:12px}#custom input{margin-bottom:6px}
 @media(max-width:500px){#stats{grid-template-columns:repeat(2,1fr)}#legend{gap:7px}#metrics{gap:8px}.hero .line small{max-width:48%}#mark{padding:9px}#source{max-width:155px}}
 </style>
-<header><b><strong>◉</strong> Ecodan &nbsp; <small>Barcelona · Read only</small></b><nav><select id=source aria-label="Source"></select><select id=theme aria-label="Theme"><option>System</option><option>Dark</option><option>Light</option></select><span id=links></span></nav></header>
-<section class=hero><div class=line><small id=status>Connecting</small><button id=mark disabled>❄ &nbsp; Cold air now</button></div>
+<link rel="stylesheet" href="/portal.css">
+<nav class="portal" aria-label="Portal">
+<a id=navOverview href="#overview" aria-current="page">Overview</a>
+<a id=navXiaomi href="#bedroom">Xiaomi</a>
+<a id=navSmart href="#fan-coil">Smart Life</a>
+<a id=navHealth hidden href="#health">Health</a>
+</nav>
+<p id=upgradeNotice role=status hidden>Run UpgradePortal.cmd once on this PC to enable account setup and Health in this portal.</p>
+<main id=overview>
+<header><b><strong>◉</strong> Ecodan &nbsp; <small>Barcelona · Read only</small></b><nav><select id=source aria-label="Source"></select><select id=theme aria-label="Theme"><option>System</option><option>Dark</option><option>Light</option></select><span id=links hidden></span></nav></header>
+<section class=hero><div class=line><small id=status>Connecting</small><button id=mark hidden disabled>❄ &nbsp; Cold air now</button></div>
 <h1 id=mode>Waiting for readings</h1><small id=fresh></small><div id=metrics></div><div id=feedback role=status></div></section>
 <section><div class=line><h2>Measurements</h2><nav><select id=group aria-label="Measurement"><option value=water>Water</option><option value=air>Room & outdoor</option><option value=delta>Flow − return</option><option value=hz>Compressor</option><option value=energy>Energy report</option><option value=bedroom>Bedroom temperatures</option><option value=bedroomRH>Bedroom humidity</option><option value=bedroomDelta>Outlet − floor</option><option value=zone>Zone 1 water</option><option value=weather>Weather & dew point</option><option value=humidity>Humidity</option><option value=wind>Wind</option><option value=rain>Precipitation</option></select>
 <select id=range aria-label="Time range"><option value=1 selected>1 hour</option><option value=6>6 hours</option><option value=24>24 hours</option><option value=168>7 days</option><option value=720>30 days</option><option value=0>Custom</option></select>
 <a id=csv class=btn>CSV ↓</a></nav></div>
 <div id=custom hidden><label>From <input id=from type=date></label> <label>Through <input id=to type=date></label> <button id=apply>Apply</button> <small>PC dates</small></div>
 <div id=legend></div><canvas id=chart aria-label="Measured history"></canvas><div id=tip class=sub></div><small id=caption></small><div class=stats id=stats></div></section>
-<section><div class=line><h2>Bedroom · Xiaomi Home</h2><a class=btn id=xSetup hidden href="http://127.0.0.1:18794/" target="_blank" rel="noreferrer">Connect sensors ↗</a></div>
+<section id=bedroom><div class=line><h2>Bedroom · Xiaomi Home</h2><a class=btn id=xSetup hidden href="/xiaomi/">Connect sensors</a></div>
 <div class=stats id=xReadings></div><p id=xStatus class=sub></p></section>
-<section><div class=line><h2>Fan coil · BECA thermostat</h2><a class=btn id=becaSetup hidden href="http://127.0.0.1:18797/" target="_blank" rel="noreferrer">Smart Life setup ↗</a></div>
+<section id=fan-coil><div class=line><h2>Fan coil · BECA thermostat</h2><a class=btn id=becaSetup hidden href="/smartlife/">Smart Life setup</a></div>
 <p id=becaStatus class=sub></p><div class=stats id=becaReadings></div></section>
 <section><div class=line><h2>Barcelona weather</h2><small>Modelled by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a> · <span id=weatherTime></span></small></div><div class=stats id=weather></div></section>
 <details><summary>Historical reports &amp; errors</summary><div id=historyInfo></div><div class=scroll id=faults></div></details>
 <section><h2>Cold-air markers & operating periods</h2><p class=sub id=diagnosis></p><div id=events class=scroll></div></section>
 <section id=guide><h2>What the evidence suggests</h2><div id=advice></div></section>
-<details id=monitorPanel hidden><summary id=monitorSummary>Local database and services</summary><div id=monitorInfo></div></details>
 <details><summary>Fan coil · simulation only</summary><div id=fan></div></details>
 <details><summary>API coverage & last readings in range</summary><div id=coverage></div></details>
 <details><summary>Daily comparison · Madrid time</summary><div id=days></div></details>
+</main>
+<main id=healthView hidden>
+<section class=hero><small>Local services</small><h1>System health</h1><p id=healthTime role=status></p></section>
+<section><h2>Account connections</h2>
+<div class="line item"><a href="/xiaomi/">Xiaomi Home</a><span id=xHealth>Checking</span></div>
+<div class="line item"><a href="/smartlife/">Smart Life</a><span id=slHealth>Checking</span></div>
+<div class="line item"><b>MELCloud</b><span id=melHealth></span></div>
+</section>
+<details open id=monitorPanel hidden><summary id=monitorSummary>Local database and services</summary><div id=monitorInfo></div></details>
+</main>
 <footer class=sub>System readings do not establish fan-coil inlet temperature or airflow. Heating mode is not proof of heat delivery. No equipment controls are enabled.</footer>
-<script>
-if(location.host==='127.0.0.1:18792') location.replace('http://127.0.0.1:18793/')
-</script>
 <script>
 'use strict'
 const $=id=>document.getElementById(id),fmt=(t,date=true)=>new Date(t*1000).toLocaleString('en-GB',{timeZone:'Europe/Madrid',...(date?{day:'2-digit',month:'short'}:{}),hour:'2-digit',minute:'2-digit'}),now=()=>Math.floor(Date.now()/1000)
@@ -290,6 +305,36 @@ function showBeca(){
  tile(container,'Mode',setting('mode'))
  tile(container,'Fan setting',setting('fan'))
 }
+let healthRequest=0
+async function showPortal(){
+ const local=data?.local===true&&data.portal===true, health=local&&location.hash==='#health'
+ $('upgradeNotice').hidden=!data?.local||local
+ if(!local){$('xSetup').hidden=true;$('becaSetup').hidden=true}
+ const request=++healthRequest
+ $('navXiaomi').href=local?'/xiaomi/':'#bedroom'
+ $('navSmart').href=local?'/smartlife/':'#fan-coil'
+ $('navHealth').hidden=!local
+ $('overview').hidden=health
+ $('healthView').hidden=!health
+ const active=health?'navHealth':!local&&location.hash==='#bedroom'?'navXiaomi':!local&&location.hash==='#fan-coil'?'navSmart':'navOverview'
+ for(const key of ['navHealth','navOverview','navXiaomi','navSmart'])$(key).ariaCurrent=key===active?'page':null
+ if(!health)return
+ $('melHealth').textContent=(label[service]||'Current feed')+' / '+(latest.status||'No status')
+ $('healthTime').textContent='Checking connections'
+ async function check(path,id,describe){
+  try{
+   const res=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(6000)})
+   if(!res.ok)throw Error()
+   const state=await res.json()
+   if(request===healthRequest)$(id).textContent=describe(state)
+  }catch{if(request===healthRequest)$(id).textContent='Status unavailable'}
+ }
+ await Promise.all([
+  check('/xiaomi/status','xHealth',s=>!s.signed_in?'Sign-in required':s.paired?'Sensors paired':'Select sensors'),
+  check('/smartlife/status','slHealth',s=>s.restoring?'Reconnecting':!s.linked?'Sign-in required':s.selected==null?'Select thermostat':'Thermostat selected')
+ ])
+ if(request===healthRequest)$('healthTime').textContent='Checked '+fmt(now())+' / Refreshes every 20 seconds'
+}
 function showMonitor(){
  const m=data.monitor, panel=$('monitorPanel')
  panel.hidden=!data.local||m===undefined
@@ -410,8 +455,8 @@ async function load(){
  data=a;latest=b;service=a.source
  $('source').replaceChildren(...a.services.map(s=>new Option(label[s],s)));$('source').value=service
  $('links').hidden=!a.local;$('links').innerHTML='<a href="/login/Home">Home</a> · <a href="/login/Classic">Classic</a>'
- q.set('service',service);$('csv').href='/history.csv?'+q;render()
- }catch(e){if(id!==seq)return;$('status').textContent='Refresh failed · check connection and range';$('mark').disabled=true}
+ q.set('service',service);$('csv').href='/history.csv?'+q;render();showPortal()
+ }catch(e){if(id!==seq)return;healthRequest++;$('healthTime').textContent='Refresh failed. Displayed checks may be out of date.';$('status').textContent='Refresh failed · check connection and range';$('mark').disabled=true}
 }
 $('mark').onclick=async()=>{let b=$('mark');b.disabled=true;try{let res=await fetch('/mark?service='+service,{method:'POST'});$('feedback').textContent=res.ok?'Marked at '+fmt(now())+' · '+label[service]:'Marker failed';await load()}catch{$('feedback').textContent='Could not save marker'}finally{b.disabled=!latest?.active}}
 $('source').onchange=e=>{service=e.target.value;$('feedback').textContent='';load()}
@@ -419,5 +464,7 @@ $('range').onchange=e=>{$('custom').hidden=e.target.value!=='0';load()}
 $('theme').value=localStorage.theme||'System'
 $('theme').onchange=()=>{localStorage.theme=$('theme').value;document.documentElement.dataset.mode=$('theme').value.toLowerCase();draw()}
 $('theme').onchange()
-$('apply').onclick=load;$('group').onchange=draw;window.onresize=draw;load();setInterval(load,20000)
+$('apply').onclick=load;$('group').onchange=draw;window.onhashchange=()=>{showPortal();if(data&&!$('overview').hidden)draw();window.scrollTo(0,0)
+ if(!data?.local&&['#bedroom','#fan-coil'].includes(location.hash))$(location.hash.slice(1)).scrollIntoView()}
+window.onresize=draw;load();setInterval(load,20000)
 </script></html>

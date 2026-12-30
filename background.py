@@ -26,7 +26,8 @@ OPENER=build_opener(ProxyHandler({}),_LocalOnly())
 
 def launch(script,*args):
     env=os.environ.copy()
-    env.pop("ECODAN_LAN",None)  # The restricted LAN view owns the interface.
+    if script=="tracker.py":
+        env["ECODAN_LAN"]=lan_address() or ""
     subprocess.Popen([str(PYTHON),str(ROOT/script),*args],cwd=ROOT,env=env,
         stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
         creationflags=subprocess.CREATE_NO_WINDOW)
@@ -41,21 +42,21 @@ def lan_address():
     return choices[0] if len(choices)==1 else None
 
 
-def probe(host,port):
-    path=f"/data?service=Home&analysis=1&from={int(time.time())-600}" if port==18793 else "/status"
-    with OPENER.open(f"http://{host}:{port}{path}",timeout=6) as response:
+def probe(host,service):
+    path=f"/data?service=Home&analysis=1&from={int(time.time())-600}" if service in ("dashboard","lan") else f"/{service}/status"
+    with OPENER.open(f"http://{host}:18793{path}",timeout=6) as response:
         return json.load(response)
 
 
-def health(port,data,now):
-    if port==18793:
+def health(service,data,now):
+    if service in ("dashboard","lan"):
         if data.get("source")!="Home" or not data.get("active"):
             return "Home login required"
         rows=data.get("rows",[])
         if not rows or not 0<=now-rows[-1]["t"]<=240 or data.get("status")!="Cloud read OK":
             return "Home feed delayed"
         return "healthy"
-    if port==18794:
+    if service=="xiaomi":
         if not data.get("signed_in"):
             return "Xiaomi sign-in required"
         if not data.get("paired"):
@@ -74,20 +75,20 @@ def health(port,data,now):
     return "thermostat offline" if "offline" in data.get("message","").lower() else "healthy"
 
 
-def ensure(host,port,script,*args):
+def ensure(host,service):
     try:
-        data=probe(host,port)
+        data=probe(host,service)
     except OSError as exc:
         # Never kill an unknown process or drop an in-memory QR session.
         reason=getattr(exc,"reason",exc)
-        if not isinstance(reason,ConnectionRefusedError):
+        if service!="dashboard" or not isinstance(reason,ConnectionRefusedError):
             return "unresponsive or port occupied",{}
-        launch(script,*args)
-        LOG.info("Started %s on %s:%d",script,host,port)
+        launch("tracker.py")
+        LOG.info("Started portal on %s:18793",host)
         for _ in range(12):
             time.sleep(1)
             try:
-                data=probe(host,port)
+                data=probe(host,service)
                 break
             except OSError:
                 continue
@@ -95,7 +96,7 @@ def ensure(host,port,script,*args):
             return "failed to start",{}
     if host!=LOCAL and data.get("local") is not False:
         return "unexpected LAN response",{}
-    return health(port,data,int(time.time())),data
+    return health(service,data,int(time.time())),data
 
 
 def archive_health(data):
@@ -118,14 +119,13 @@ def archive_health(data):
 
 def check():
     results={}
-    for name,port,script in (("dashboard",18793,"tracker.py"),("xiaomi",18794,"xiaomi_gateway.py"),
-                             ("smartlife",18797,"smartlife.py"),("lan",18793,"lan_view.py")):
+    for name in ("dashboard","xiaomi","smartlife","lan"):
         try:
             host=lan_address() if name=="lan" else LOCAL
             if not host:
                 results[name]="no unique private LAN address"
                 continue
-            status,data=ensure(host,port,script,*([host] if name=="lan" else []))
+            status,data=ensure(host,name)
             results[name]=status
             if name=="lan":
                 results["url"]=f"http://{host}:18793/"

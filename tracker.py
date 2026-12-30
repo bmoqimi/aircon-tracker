@@ -3,12 +3,14 @@ import asyncio, time, io, csv, os, ipaddress, sys, json
 from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from aiohttp import web, ClientSession, ClientTimeout
+from aiohttp import web
+import logging, xiaomi_gateway, smartlife, lan_view
+from reader_session import SessionFile
 import collector, vault, signin, events, thermostat, event_worker
 from history import History, DAYS
 
 BASE=Path(__file__).resolve().parent
-PORT=18793
+PORT=lan_view.PORT
 HOST=f"127.0.0.1:{PORT}"
 TZ=ZoneInfo("Europe/Madrid")
 SERVICES={"Home":"MELCloud Home","Classic":"MELCloud"}
@@ -29,37 +31,20 @@ def monitor_info(folder):
 def page(name):
     return web.Response(text=(BASE/name).read_text(encoding="utf-8-sig"),content_type="text/html")
 
-async def mirror(history,state):
-    # Bridge the original signed-in process without sharing its login.
-    async with ClientSession(timeout=ClientTimeout(total=7)) as session:
-        last=0
-        while True:
-            try:
-                async with session.get("http://127.0.0.1:18791/data?service=Home",allow_redirects=False) as res:
-                    data=await res.json()
-                if data["source"]!="Home": return
-                rows=[r for r in data["rows"] if r["t"]>last]
-                if rows:
-                    history.add("Live",rows)
-                    last=max(r["t"] for r in rows)
-                state["status"]=data["status"]
-            except Exception:
-                state["status"]="Original feed unavailable"
-            await asyncio.sleep(20)
-
-def create(history,bridge=False,lan=None,restore=True):
+def create(history,lan=None,restore=True):
+    subnet=lan_view.allowed_subnet(lan) if lan else None
     states={}
     tasks={}
     @web.middleware
     async def guard(req,handler):
         local=req.host==HOST and req.remote=="127.0.0.1"
-        if not local and (not lan or req.host!=f"{lan}:{PORT}" or req.method!="GET" or req.path not in ("/","/data","/history.csv")):
+        if not local and (not subnet or not req.remote or ipaddress.ip_address(req.remote) not in subnet or req.host!=f"{lan}:{PORT}" or req.method!="GET" or req.path not in ("/","/portal.css","/data","/history.csv")):
             raise web.HTTPForbidden()
         if req.method=="POST" and req.headers.get("Origin")!="http://"+HOST: raise web.HTTPForbidden()
         res=await handler(req)
         res.headers["Cache-Control"]="no-store"
         res.headers["X-Frame-Options"]="DENY"
-        res.headers["Content-Security-Policy"]="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+        res.headers["Content-Security-Policy"]="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
         return res
     app=web.Application(middlewares=[guard],client_max_size=16384)
     def start(name,pair,save):
@@ -83,10 +68,8 @@ def create(history,bridge=False,lan=None,restore=True):
         path=history.db.execute("PRAGMA database_list").fetchone()[2]
         if restore and path:
             tasks["archive"]=asyncio.create_task(archive(path))
-        if bridge or history.db.execute("SELECT 1 FROM polls WHERE src='Live' LIMIT 1").fetchone():
-            states["Live"]={"src":"Live","status":"Connecting","reports":{}}
-            if bridge: tasks["Live"]=asyncio.create_task(mirror(history,states["Live"]))
-            else: states["Live"]["status"]="Original feed archive"
+        if history.db.execute("SELECT 1 FROM polls WHERE src='Live' LIMIT 1").fetchone():
+            states["Live"]={"src":"Live","status":"Original feed archive","reports":{}}
         if restore:
             for name in SERVICES:
                 try: pair=vault.load(name)
@@ -166,11 +149,20 @@ def create(history,bridge=False,lan=None,restore=True):
                         extra["thermostat"]=snap
                 except Exception:
                     extra["thermostat_error"]=True
-        return web.json_response(dict(**extra,source=name,services=list(states),rows=rows,points=points,marks=marks,
+        payload=dict(**extra,portal=True,source=name,services=list(states),rows=rows,points=points,marks=marks,
             status=state.get("status","Choose a service to sign in"),reports=state.get("reports",{}),vault=state.get("vault",""),
-            local=req.host==HOST,active=name in tasks and not tasks[name].done(),start=start,end=end))
+            local=req.host==HOST,active=name in tasks and not tasks[name].done(),start=start,end=end)
+        return web.json_response(payload if payload["local"] else lan_view.public_data(payload))
+    async def css(req):
+        return web.Response(text=(BASE/"portal.css").read_text("utf8"),content_type="text/css")
+    async def slash(req):
+        raise web.HTTPFound(req.path+"/")
+    app.router.add_get("/portal.css",css)
     app.add_routes([web.get("/",index),web.get("/input.js",js),web.get("/login/{name}",login),
         web.post("/login/{name}",login),web.post("/mark",mark),web.get("/data",data),web.get("/history.csv",data)])
+    for name,module in (("xiaomi",xiaomi_gateway),("smartlife",smartlife)):
+        app.router.add_get("/"+name,slash)
+        app.add_subapp("/"+name,module.create(SessionFile(name) if restore else None))
     return app
 
 def already_running():
@@ -189,6 +181,5 @@ if __name__=="__main__":
         print(f"Tracker already running at http://{HOST}/")
         sys.exit(0)
     lan=os.getenv("ECODAN_LAN")
-    if lan and not any(ipaddress.ip_address(lan) in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
-        sys.exit("Use a private LAN IPv4 address.")
-    web.run_app(create(History(),"--bridge" in sys.argv,lan),host=["127.0.0.1"]+([lan] if lan else []),port=PORT,access_log=None)
+    logging.disable(logging.CRITICAL)  # Keep SDK account details out of console logs.
+    web.run_app(create(History(),lan),host=["127.0.0.1"]+([lan] if lan else []),port=PORT,access_log=None,print=None)

@@ -3,8 +3,6 @@ ECODAN MONITOR    /    WINDOWS TROUBLESHOOTING
 Run Home.cmd from the extracted project directory. Both Home.cmd and Start.cmd use the same fixed port. The local dashboard
 is http://127.0.0.1:18793/ and accepts logins only through that loopback host.
 If the port is occupied, check for an existing tracker before running another.
-The earlier migration dashboard on 18792 and original feed on 18791 belong
-to the first deployment. Do not depend on either for a new installation.
 
 Credential Manager unavailable
 Run Home.cmd in a normal Windows desktop under the user who saved the login.
@@ -22,10 +20,7 @@ Ambiguous times are discarded. See TELEMETRY.md for report diagnostics.
 
 History
 The new tracker uses private-data/tracker.sqlite. A stored feed resumes when
-the same account and unit reconnect. The original deployment can be mirrored
-with tracker.py --bridge only while its single trusted local Home process
-is on 18791. This optional migration feed is isolated from native collection.
-Do not reuse the bridge for another account. It reads the last 24 hours only.
+the same account and unit reconnect. Earlier mirrored observations remain under Live.
 
 Legacy console
 Run monitor.py directly for the legacy console on 18789. Choose 1 Demo, 2 Classic, 3 Home or 4 Both.

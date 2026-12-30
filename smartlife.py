@@ -15,7 +15,7 @@ from history import History
 from xiaomi_gateway import active_check
 from reader_session import SessionFile, remember, forget
 
-HOST = "127.0.0.1:18797"
+HOST = "127.0.0.1:18793"
 # Public Tuya device-sharing registration used by Home Assistant.
 CLIENT = "HA_3y9q4ak7g4ephrvke"
 
@@ -297,8 +297,3 @@ def create(store=None):
     app.add_routes([web.get("/",index),web.get("/status",status),web.get("/qr.png",image),
                     web.post("/{op}",action)])
     return app
-
-
-if __name__=="__main__":
-    logging.disable(logging.CRITICAL)
-    web.run_app(create(SessionFile("smartlife")),host="127.0.0.1",port=18797,access_log=None,print=None)

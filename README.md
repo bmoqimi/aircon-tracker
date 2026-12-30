@@ -2,13 +2,19 @@
 
 Run a local, read-only Mitsubishi Ecodan tracker on Windows. Use the incident button when a fan coil starts blowing cold air. Compare the timestamp with reported operating periods and temperature history. No Home Assistant, equipment control or third-party dashboard is required.
 
+## One portal
+
+Open [the portal](http://127.0.0.1:18793/) on this PC. Overview, Xiaomi, Smart Life and Health share one web process on port 18793. The Health tab shows the last watchdog check. LAN devices can view readings and export history. Account setup and health details stay on this PC.
+
+For an existing multi-port installation run **UpgradePortal.cmd** once from the project folder under the Windows account that runs the tracker. It checks backups and sessions before switching. Keep the existing private-data directory and startup registration.
+
 ## Windows background operation
 
 After preparing the virtual environment, double-click **InstallBackground.cmd** once from the project folder under your normal Windows account. The installer uses a limited, interactive Task Scheduler task called **Aircon Tracker Health**. It starts immediately and at sign-in. A recurring trigger relaunches the monitor if it exits. If Task Scheduler is unavailable the installer tries a per-user Startup shortcut instead. Both use pythonw.exe and check every 30 minutes without a visible console. The PC must be awake and the user signed in.
 
 The background launcher enables a read-only HTTP dashboard on the PC's single private IPv4 address on port 18793 for peers in its /24. Only use this on a trusted network. Another device on that subnet can view readings and export history without a password. With multiple private interfaces, set ECODAN_LAN to the desired local IPv4 before launch. The monitor never changes Windows Firewall. Local loopback remains available for setup and marking.
 
-See private-data/health.json for the latest results and private-data/background.log for rotating logs. Missing web processes restart on the next check. Stale data, blocked ports and expired logins are reported without killing active sessions. MELCloud can restore its saved Windows login. The [Xiaomi](http://127.0.0.1:18794/) and [Smart Life](http://127.0.0.1:18797/) readers need their optional dependencies. Select **Remember this connection** during account approval to restore them after a restart. Disconnect removes that reader's local session. An expired or revoked session needs fresh approval. To disable automatic start, stop and delete the named task in Task Scheduler or remove the matching shortcut from shell:startup, then sign out.
+See private-data/health.json for the latest results and private-data/background.log for rotating logs. A missing portal restarts on the next check. Stale data, blocked ports and expired logins are reported without killing active sessions. MELCloud can restore its saved Windows login. The [Xiaomi](http://127.0.0.1:18793/xiaomi/) and [Smart Life](http://127.0.0.1:18793/smartlife/) readers are included when you run Home.cmd. Select **Remember this connection** during account approval to restore them after a restart. Disconnect removes that reader's local session. An expired or revoked session needs fresh approval. To disable automatic start, stop and delete the named task in Task Scheduler or remove the matching shortcut from shell:startup, then sign out.
 
 ## Local database and recovery
 
@@ -28,7 +34,7 @@ Windows protects opt-in reader sessions for the current Windows user. They stay 
 ## Manual start
 
 1. Install 64-bit Python 3.12 or newer with Python on PATH. Clone this repo or extract the source ZIP into a writable folder.
-2. Double-click **Home.cmd** or **Start.cmd**. Both use the fixed dashboard port 18793. If the tracker is already running, the launcher leaves it in place. It prepares the virtual environment and starts the tracker. Leave the console open.
+2. Double-click **Home.cmd** or **Start.cmd**. Both use the fixed dashboard port 18793. If the tracker is already running, the launcher leaves it in place. It prepares the virtual environment and starts the tracker. The watchdog and portal run without a console. This also enables the LAN view described above.
 3. Open [the dashboard](http://127.0.0.1:18793/). Use [MELCloud Home](http://127.0.0.1:18793/login/Home) or [Classic](http://127.0.0.1:18793/login/Classic) for the account where the heat pump is registered. Each service expects exactly one air-to-water unit. No equipment is paired or migrated.
 4. Optional Windows Credential Manager storage lets Home.cmd reconnect on later launches. The form saves only after a successful read. To save directly from PowerShell under your normal Windows user, run these lines in the project directory. Substitute your account email. Leave the password out of the command.
 
@@ -47,7 +53,7 @@ The top row shows the latest poll and its age. The chart, operating periods and 
 
 ## Bedroom sensors
 
-Use [Xiaomi setup](XIAOMI.md) to sign in locally, select two Bluetooth monitors and record the time they were placed. The heating dashboard stays on port 18793. The optional Xiaomi connector has a local setup page on 18794. It never writes to the sensors.
+Use [Xiaomi setup](XIAOMI.md) to sign in locally, select two Bluetooth monitors and record the time they were placed. The heating dashboard stays on port 18793. Select Xiaomi in the local portal for setup. It never writes to the sensors.
 
 ## Historical data
 

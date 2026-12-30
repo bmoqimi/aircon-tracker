@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Xiaomi Home · Bedroom monitors</title>
 <style>
 :root{color-scheme:light dark}body{max-width:620px;margin:6vh auto;padding:20px;font:16px/1.5 system-ui}h1{letter-spacing:-1px;line-height:1.2}small{opacity:.8}section{border:1px solid #87979975;border-radius:20px;padding:22px;margin-top:22px}button,select{font:inherit;border-radius:10px;border:1px solid #88999988;padding:9px 16px;margin:5px 0;max-width:100%}button{background:#086961;color:white;cursor:pointer}button:disabled{opacity:.5}#status{font-weight:600}img{margin:auto;max-width:100%}a{color:inherit}label{display:block;margin:10px 0}#disconnect{background:transparent;color:inherit}#error{color:#d4723f}</style>
-<a href="http://127.0.0.1:18793/">← Heating dashboard</a>
+<link rel="stylesheet" href="/portal.css"><body class="portal-form"><nav class="portal" aria-label="Portal"><a href="/">Overview</a><a aria-current="page" href="/xiaomi/">Xiaomi</a><a href="/smartlife/">Smart Life</a><a href="/#health">Health</a></nav>
 <h1>Bedroom monitors</h1>
 <p>Read temperature and humidity from two Bluetooth sensors through Xiaomi Home. This uses the community mijiaAPI client. Xiaomi sign-in may grant wider account access than these readings. The tracker only requests device discovery and sensor history.</p>
 <section><p>Open <b>Xiaomi Home</b> on your phone and sign in to the account that shows both sensors. Use the app’s <b>Scan</b> option. Avoid the phone camera and browser.</p><div id=signin><label>Account region <select id=region><option value=de>Europe</option><option value=cn>Mainland China</option></select></label>
@@ -24,14 +24,14 @@
 const $=id=>document.getElementById(id)
 let prior=''
 async function update(){
- const s=await (await fetch('/status')).json()
+ const s=await (await fetch('status')).json()
  $('storage').textContent=s.storage||''
  $('status').textContent=s.message
  $('signin').hidden=s.busy||s.signed_in
  $('discover').hidden=!s.signed_in||s.busy||s.paired
  $('disconnect').textContent=s.qr?'Cancel this QR':'Disconnect'
  $('disconnect').hidden=!s.busy&&!s.signed_in
- if(s.qr&&$('qr').hidden)$('qr').src='/qr.png?at='+Date.now()
+ if(s.qr&&$('qr').hidden)$('qr').src='qr.png?at='+Date.now()
  if(!s.qr)$('qr').removeAttribute('src')
  $('qr').hidden=!s.qr
  $('pair').hidden=s.busy||s.devices.length<2
@@ -57,7 +57,7 @@ async function update(){
 async function post(path,values={}){
  $('error').textContent=''
  try{
-  let res=await fetch('/'+path,{method:'POST',body:new URLSearchParams(values)})
+  let res=await fetch(path,{method:'POST',body:new URLSearchParams(values)})
   if(!res.ok)throw Error(res.status===422?'These sensors do not match the saved assignment. Check the names and order.':res.status===503?'Check that the Home tracker has three fresh polls.':'Choose two different sensors or retry.')
   await update()
  }catch(e){$('error').textContent=e.message}

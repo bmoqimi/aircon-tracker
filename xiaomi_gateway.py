@@ -20,7 +20,7 @@ from reader_session import SessionFile, remember, forget
 from history import DAYS, History, ROOT
 from weather import match_source, _LocalOnly
 
-HOST = "127.0.0.1:18794"
+HOST = "127.0.0.1:18793"
 REGIONS = {"de": "https://de.api.io.mi.com/app", "cn": "https://api.mijia.tech/app"}
 PROPS = {"temperature": "4100", "humidity": "4102"}
 LIMIT = 50
@@ -304,7 +304,7 @@ async def discover(state):
                      else f"Sign-in approved. Found {len(found)} compatible monitors among {len(devices)} devices. Check the region and gateway.")
         if state.get("auto_pair") and (devices_by_name:=named_pair(found)):
             try:
-                start_monitor(state,devices_by_name,None)
+                await start_monitor(state,devices_by_name,None)
             except web.HTTPException:
                 state["message"]="Signed in. Check the Home feed and saved sensor assignment before collecting."
     except Exception as exc:
@@ -338,9 +338,9 @@ def named_pair(found):
     return selected if len(set(selected.values()))==2 else None
 
 
-def start_monitor(state,devices,verified):
+async def start_monitor(state,devices,verified):
     try:
-        src=active_check()
+        src=await asyncio.to_thread(active_check)
     except Exception:
         raise web.HTTPServiceUnavailable()
     archive=History()
@@ -379,10 +379,14 @@ def create(store=None):
         if not state["png"]:
             raise web.HTTPNotFound()
         return web.Response(body=state["png"],content_type="image/png")
+    lock=asyncio.Lock()
     async def action(req):
         data=await req.post()
+        async with lock:
+            return await handle(req.path.rsplit("/",1)[-1],data)
+    async def handle(op,data):
         task=state.get("task")
-        if req.path=="/disconnect":
+        if op=="disconnect":
             if not forget(state):
                 return web.json_response({"ok":False})
             if task:
@@ -393,7 +397,7 @@ def create(store=None):
                 client.session.close()
             state.clear()
             state.update(store=store,found=[],paired=False,png=None,message="Disconnected.",written=0,readings={})
-        elif req.path=="/placement":
+        elif op=="placement":
             if not state.get("paired") or not task or task.done():
                 raise web.HTTPConflict()
             h=History()
@@ -402,11 +406,11 @@ def create(store=None):
             state["message"]="Placement updated starting now."
         elif task and not task.done():
             raise web.HTTPConflict()
-        elif req.path=="/discover":
+        elif op=="discover":
             if "client" not in state or state["paired"]:
                 raise web.HTTPConflict()
             state["task"]=asyncio.create_task(discover(state))
-        elif req.path=="/login":
+        elif op=="login":
             if "client" in state:
                 raise web.HTTPConflict()
             region=data.get("region")
@@ -426,7 +430,7 @@ def create(store=None):
                 devices={p:state["found"][i][0] for p,i in indices.items()}
             except (IndexError,ValueError,KeyError):
                 raise web.HTTPBadRequest()
-            start_monitor(state,devices,data.get("placement")=="yes")
+            await start_monitor(state,devices,data.get("placement")=="yes")
         return web.json_response({"ok":True})
     async def cleanup(app):
         if state.get("task"):
@@ -440,8 +444,3 @@ def create(store=None):
     app.add_routes([web.get("/",index),web.get("/status",status),web.get("/qr.png",image),
                     web.post("/login",action),web.post("/discover",action),web.post("/pair",action),web.post("/placement",action),web.post("/disconnect",action)])
     return app
-
-
-if __name__=="__main__":
-    logging.disable(logging.CRITICAL)
-    web.run_app(create(SessionFile("xiaomi")),host="127.0.0.1",port=18794,access_log=None,print=None)
