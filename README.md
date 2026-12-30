@@ -1,31 +1,47 @@
-# aircon-tracker
+# Ecodan heating monitor
 
-A read-only Mitsubishi Ecodan monitor for Windows. Compare hot-water cycles and possible defrost events with the times your fan coil blows cold air. Works with MELCloud, MELCloud Home, or both, without Home Assistant.
+Run a local, read-only Mitsubishi Ecodan tracker on Windows. Use the incident button when a fan coil starts blowing cold air. Compare the timestamp with reported operating periods and temperature history. No Home Assistant, equipment control or third-party dashboard is required.
 
-## Run on Windows
+## Start
 
-1. Install [Python 3.12 or newer](https://www.python.org/downloads/windows/) with the Python launcher.
-2. Clone this repository or extract the [source ZIP](https://github.com/bmoqimi/aircon-tracker/archive/refs/heads/main.zip).
-3. Double-click `Start.cmd`. It creates a local virtual environment and installs the dependencies.
-4. Choose **Demo** for simulated readings or select the service where your Ecodan is registered. Enter credentials only in the local console.
-5. Open [the dashboard](http://127.0.0.1:8787). Keep the console running while monitoring.
+1. Install 64-bit Python 3.12 or newer with Python on PATH. Clone this repo or extract the source ZIP into a writable folder.
+2. Double-click **Home.cmd**. It prepares the virtual environment and starts the tracker. Leave the console open.
+3. Open [the dashboard](http://127.0.0.1:18793/). Use [MELCloud Home](http://127.0.0.1:18793/login/Home) or [Classic](http://127.0.0.1:18793/login/Classic) for the account where the heat pump is registered. Each service expects exactly one air-to-water unit. No equipment is paired or migrated.
+4. Optional Windows Credential Manager storage lets Home.cmd reconnect on later launches. The form saves only after a successful read. To save directly from PowerShell under your normal Windows user, run these lines in the project directory. Substitute your account email. Leave the password out of the command.
 
-LAN sharing is optional. Only enable it on a trusted private network. Anyone who can reach the dashboard can read and export the history over unencrypted HTTP. Never forward port 8787 to the internet.
+~~~powershell
+cmdkey.exe /generic:EcodanTracker/Home /user:you@example.com /pass
+if ($LASTEXITCODE -eq 0) { .\Home.cmd }
+~~~
 
-## Reading the results
+Use EcodanTracker/Classic for the other service. Saving an entry replaces the previous entry for that service. Manage entries in Windows Credential Manager under Windows Credentials. Restart the tracker after changing a stored login. The running process holds its login in memory. An unchecked box does not delete a previously stored entry.
 
-The dashboard charts tank, flow and return temperatures over 1, 6 or 24 hours. CSV export includes up to 30 days of local history. Cloud samples may be delayed or incomplete. Verify possible defrost with the FTC controller. Freeze protection is a separate state.
+## What to look for
 
-See the [setup and troubleshooting guide](README.txt) for network settings, storage and limitations. The monitor expects one air-to-water unit per service and Celsius readings.
+Select the correct feed and click **Cold air now** locally when the symptom begins. Record the FTC icons and compare the nearby mode, tank and water readings. A hot water period with a rising tank is consistent with hot water priority. An explicit defrost report is stronger evidence than a temperature dip. A missing value cannot rule out defrost. System flow does not establish fan-coil inlet temperature.
 
-## Development
+The top row shows the latest poll and its age. The chart, operating periods and CSV follow the selected time range. Use Madrid as the PC time zone for custom date boundaries. A gap over 105 seconds splits periods. Spans are elapsed poll times, not verified controller run times. Energy report units need verification. Raw DefrostMode numbers are not classified as defrost.
 
-With a Python 3.12+ virtual environment active, run:
+## Installation options
 
-```sh
-python -m pip install -r requirements.txt
-python check.py
-python monitor.py
-```
+Local only by default. To share read-only measurements and CSV on a trusted private network, set ECODAN_LAN to the PC's own private IPv4 address before launching Home.cmd. Open the corresponding IP on port 18793. Sign-in and incident marking remain local. Anyone with network access can read the exposed history over unencrypted HTTP. Do not forward the port.
 
-The offline checks exercise both adapters and the dashboard with simulated data. The optional `preview.py` serves simulated data only on all interfaces on port 3000.
+For optional automatic start at Windows sign-in, save a verified login and place a shortcut to Home.cmd in the current user's shell:startup folder. Remove the shortcut to disable. The PC must stay awake. This is a desktop application, not a Windows service.
+
+## Architecture and data
+
+- tracker.py serves the local dashboard, sign-in forms, incident timestamps, JSON and CSV. vault.py reads optional per-user Windows credentials.
+- collector.py uses pymelcloud and aiomelcloudhome. monitor.py supplies the common adapters. Default context polling is 60 seconds after each completed read, with backoff up to 30 minutes. Home also requests separate telemetry every five minutes with a 24-hour initial window and two-hour overlap on subsequent requests.
+- history.py stores service/account/unit-separated polls, reported series and markers in private-data/tracker.sqlite. Default retention is 400 days. Set ECODAN_DAYS to customize it. Reports deduplicate by metric and source timestamp. Repeated context polls are retained as observations, even if the device has not advanced. Avoid committing or sharing the data directory.
+- overview.html plots measurements and derives events from retained polls. Simulation is a separate offline program. See [capabilities](CAPABILITIES.md) and [roadmap](ROADMAP.md).
+- Start.cmd retains the older console application on 18789, including the separately labeled demonstration. Its storage and export rules differ. See [troubleshooting](README.txt).
+
+## Development checks
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe check.py
+.\.venv\Scripts\python.exe -m unittest -v
+~~~
+
+Tests use local fixtures and temporary databases. Do not paste credentials, raw account responses or personal identifiers in bug reports.
