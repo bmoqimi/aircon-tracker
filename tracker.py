@@ -149,7 +149,7 @@ def create(history,lan=None,restore=True):
                         extra["thermostat"]=snap
                 except Exception:
                     extra["thermostat_error"]=True
-        payload=dict(**extra,portal=True,source=name,services=list(states),rows=rows,points=points,marks=marks,
+        payload=dict(**extra,physical_positions=True,portal=True,source=name,services=list(states),rows=rows,points=points,marks=marks,
             status=state.get("status","Choose a service to sign in"),reports=state.get("reports",{}),vault=state.get("vault",""),
             local=req.host==HOST,active=name in tasks and not tasks[name].done(),start=start,end=end)
         return web.json_response(payload if payload["local"] else lan_view.public_data(payload))

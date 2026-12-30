@@ -17,7 +17,7 @@ from urllib.request import build_opener, ProxyHandler
 from aiohttp import web
 import bedroom
 from reader_session import SessionFile, remember, forget
-from history import DAYS, History, ROOT
+from history import DAYS, History, ROOT, reversed_pair
 from weather import match_source, _LocalOnly
 
 HOST = "127.0.0.1:18793"
@@ -175,6 +175,7 @@ async def restore_pair(state,devices,source):
             with closing(archive.db):
                 try:
                     bind(archive,current,devices,None)
+                    state["reversed"]=reversed_pair(archive.db,current)
                 except ValueError:
                     state["message"]="Saved sensors differ from the archive. Check the assignment."
                     return
@@ -257,7 +258,8 @@ async def monitor(state,devices,src):
                 state["written"]+=count
                 if live:
                     next_live[job]=now+120
-                    state["readings"][pos+" "+field]=max((r["t"] for r in rows),default=None)
+                    physical=({"ceiling":"floor","floor":"ceiling"}[pos] if state.get("reversed") else pos)
+                    state["readings"][physical+" "+field]=max((r["t"] for r in rows),default=None)
                 if not live or job not in older:
                     older.pop(job,None)
                     older[job]=cursor
@@ -346,6 +348,10 @@ async def start_monitor(state,devices,verified):
     archive=History()
     with closing(archive.db):
         try:
+            # New selections use physical positions. Resume always uses archived IDs.
+            state["reversed"]=reversed_pair(archive.db,src)
+            if state["reversed"]:
+                devices={"ceiling":devices["floor"],"floor":devices["ceiling"]}
             bind(archive,src,devices,verified)
         except ValueError:
             raise web.HTTPUnprocessableEntity()
@@ -374,7 +380,7 @@ def create(store=None):
         busy=state.get("task") and not state["task"].done()
         return web.json_response(dict(signed_in="client" in state,message=state["message"],qr=bool(state["png"]),busy=bool(busy),
             paired=state.get("paired",False),devices=[dict(name=n,model=m) for _,n,m in state["found"]],
-            written=state["written"],readings=state["readings"],storage=state.get("storage","")))
+            physical_positions=True,written=state["written"],readings=state["readings"],storage=state.get("storage","")))
     async def image(req):
         if not state["png"]:
             raise web.HTTPNotFound()

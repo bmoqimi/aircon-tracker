@@ -17,4 +17,4 @@ def allowed_subnet(address):
 def public_data(data):
     return {k:v for k,v in data.items() if k in {
         "source","services","rows","points","marks","status","reports","active",
-        "start","end","analysis","placement","placement_time"}} | {"local":False}
+        "start","end","physical_positions","analysis","placement","placement_time"}} | {"local":False}

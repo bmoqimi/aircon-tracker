@@ -126,3 +126,10 @@ async function checkPortal(){
   assert.doesNotMatch(fs.readFileSync(__dirname+'/overview.html','utf8'),/127\.0\.0\.1:\d+/)
 }
 checkPortal().then(()=>console.log('Portal checks passed')).catch(error=>{console.error(error);process.exitCode=1})
+
+ctx.reversedSample={points:[{metric:'xiaomi_ceiling_temperature',value:23},{metric:'xiaomi_floor_humidity',value:35}],analysis:{candidates:[{bedroom:{ceiling:23,floor:31,ceiling_t:1,floor_t:2,delta:-8},evidence:['Outlet 23 C']}]}}
+vm.runInContext('correctRoles(reversedSample);correctRoles(reversedSample)',ctx)
+assert.equal(ctx.reversedSample.points[0].metric,'xiaomi_floor_temperature')
+assert.equal(ctx.reversedSample.points[1].metric,'xiaomi_ceiling_humidity')
+assert.equal(ctx.reversedSample.analysis.candidates[0].bedroom.delta,8)
+assert.equal(ctx.reversedSample.analysis.candidates[0].bedroom.ceiling_t,2)

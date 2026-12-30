@@ -112,6 +112,22 @@ class Gateway(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             x.page(c,"a","floor","humidity",t,t)
 
+    def test_physical_positions_keep_raw_ids(self):
+        import history
+        devices={"ceiling":"a","floor":"b"}
+        x.bind(self.h,"src",devices,None)
+        self.h.db.execute("CREATE TABLE bedroom_reversed AS SELECT * FROM bedroom_binding")
+        for source in ("src","other"):
+            self.h.series(source,"xiaomi_floor_temperature",[dict(time="2026-12-30T00:00:00Z",value=31)])
+            self.h.series(source,"xiaomi_ceiling_humidity",[dict(time="2026-12-30T00:01:00Z",value=54)])
+        def keys(src):
+            return [r["metric"] for r in self.h.read(src,0,2000000000)[1]]
+        self.assertEqual(keys("src"),["xiaomi_ceiling_temperature","xiaomi_floor_humidity"])
+        self.assertEqual(keys("other"),["xiaomi_floor_temperature","xiaomi_ceiling_humidity"])
+        self.assertTrue(history.reversed_pair(self.h.db,"src"))
+        self.h.db.execute("UPDATE bedroom_reversed SET digest='other'")
+        self.assertEqual(keys("src"),keys("other"))
+
     def test_mapping_locked(self):
         devices={"ceiling":"a","floor":"b"}
         x.bind(self.h,"src",devices,False)

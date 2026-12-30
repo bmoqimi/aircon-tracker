@@ -86,7 +86,7 @@ function draw(){
  const c=$('chart'),w=c.clientWidth,h=265,d=devicePixelRatio,ctx=c.getContext('2d')
  c.width=w*d;c.height=h*d;ctx.scale(d,d)
  let {rows,points,marks,start,end}=data,group=$('group').value
- const names={xiaomi_ceiling_temperature:'Ceiling',xiaomi_floor_temperature:'Floor',xiaomi_ceiling_humidity:'Ceiling RH',xiaomi_floor_humidity:'Floor RH',bedroomDelta:'Outlet − floor',zoneFlow:'Zone 1 flow',zoneReturn:'Zone 1 return',weather_temperature:'Barcelona',weather_dew_point:'Dew point',weather_humidity:'Humidity',weather_wind:'Wind',weather_precipitation:'Precipitation',tank:'Tank',target:'Tank target',flow:'Flow',return_water:'Return',outdoor:'Outdoor',room:'Zone 1',room_target:'Room target',delta:'Flow − return',hz:'Frequency',energy:'Electrical input',energy_produced:'Thermal output',compressor:'Running (1/0)'}
+ const names={xiaomi_ceiling_temperature:'Air outlet',xiaomi_floor_temperature:'Floor',xiaomi_ceiling_humidity:'Outlet RH',xiaomi_floor_humidity:'Floor RH',bedroomDelta:'Outlet − floor',zoneFlow:'Zone 1 flow',zoneReturn:'Zone 1 return',weather_temperature:'Barcelona',weather_dew_point:'Dew point',weather_humidity:'Humidity',weather_wind:'Wind',weather_precipitation:'Precipitation',tank:'Tank',target:'Tank target',flow:'Flow',return_water:'Return',outdoor:'Outdoor',room:'Zone 1',room_target:'Room target',delta:'Flow − return',hz:'Frequency',energy:'Electrical input',energy_produced:'Thermal output',compressor:'Running (1/0)'}
  const colors=['#8c76e8','#8599a5','#ea8844','#19b396','#4296da']
  const keys={bedroom:['xiaomi_ceiling_temperature','xiaomi_floor_temperature'],bedroomRH:['xiaomi_ceiling_humidity','xiaomi_floor_humidity'],bedroomDelta:['bedroomDelta','bedroomApprox'],zone:['zoneFlow','zoneReturn'],weather:['weather_temperature','weather_dew_point','outdoor'],humidity:['weather_humidity'],wind:['weather_wind'],rain:['weather_precipitation'],water:['tank','target','flow','return_water'],air:['outdoor','room','room_target'],delta:['delta'],hz:rows.some(r=>Number.isFinite(r.hz))?['hz']:['compressor'],energy:['energy','energy_produced']}[group]
  let lines=keys.map(k=>rows.map(r=>[r.t,k==='delta'&&Number.isFinite(r.flow)&&Number.isFinite(r.return_water)?r.flow-r.return_water:k==='compressor'&&typeof r[k]==='boolean'?+r[k]:r[k]]).filter(x=>Number.isFinite(x[1])))
@@ -264,7 +264,7 @@ function showBedroom(){
   const get=field=>pts.findLast(p=>p.metric==='xiaomi_'+side+'_'+field)
   const t=get('temperature'),rh=get('humidity')
   readings.push(t)
-  tile(container,side==='ceiling'?'Ceiling':'Floor',temp(t?.value))
+  tile(container,side==='ceiling'?'Air outlet':'Floor',temp(t?.value))
   block(container.lastChild,'small',t?fmt(t.t)+(now()-t.t>600?' · stale':''):'No temperature')
   block(container.lastChild,'small',rh?measure(rh.value,'% RH')+' · '+fmt(rh.t)+(now()-rh.t>600?' · stale':''):'No humidity')
  }
@@ -439,6 +439,42 @@ function render(){
  for(let v of rows){let k=new Date(v.t*1000).toLocaleDateString('en-CA',{timeZone:'Europe/Madrid'});(groups[k]??=[]).push(v)}
  for(let [day,rr] of Object.entries(groups).reverse()){let p=segments(rr);block(days,'div',day+' · '+rr.length+' polls · Heating span '+mins(total(p.filter(e=>e.mode==='Space heating')))+' · DHW span '+mins(total(p.filter(e=>e.mode==='Hot water'))),'item')}
 }
+// Compatibility for a running collector predating physical_positions.
+// Check the per-source correction recorded in the migration window.
+const roleCache=new Map()
+async function legacySwap(d,get){
+ if(d.physical_positions||!d.source)return false
+ if(!roleCache.has(d.source)){
+  const marker=await get(new URLSearchParams({service:d.source,from:1798663800,to:Math.min(now(),1798665000)}))
+  if(marker.source!==d.source)throw Error('Feed changed')
+  roleCache.set(d.source,marker.points.some(p=>p.metric==='xiaomi_reverse_binding'&&p.value===1))
+ }
+ return roleCache.get(d.source)
+}
+const swapMetric=k=>k.replace(/^xiaomi_(floor|ceiling)_(temperature|humidity)$/,(_,side,f)=>'xiaomi_'+(side==='floor'?'ceiling':'floor')+'_'+f)
+function correctRoles(d){
+ if(d.physical_positions)return
+ d.points=d.points.filter(p=>p.metric!=='xiaomi_reverse_binding')
+ for(const p of d.points)p.metric=swapMetric(p.metric)
+ for(const group of ['events','incidents','candidates','mode_reports']){
+  for(const record of d.analysis?.[group]||[]){
+   const r=record.bedroom
+   if(!r)continue
+   record.bedroom={ceiling:r.floor,floor:r.ceiling,ceiling_t:r.floor_t,floor_t:r.ceiling_t,delta:-r.delta}
+   record.evidence=record.evidence.map(line=>line.startsWith('Outlet ')?'Outlet '+r.floor+' C, floor '+r.ceiling+' C, difference '+(-r.delta).toFixed(1)+' C. Fan state unknown.':line)
+  }
+ }
+ d.physical_positions=true
+}
+async function correctedCsv(event){
+ event.preventDefault()
+ const res=await fetch(event.currentTarget.href)
+ if(!res.ok)throw Error('CSV unavailable')
+ const csv=(await res.text()).replace(/^(report,[^,]*,[^,]*,)(xiaomi_(?:floor|ceiling)_(?:temperature|humidity)),/gm,(_,prefix,key)=>prefix+swapMetric(key)+',')
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
+ link.download='ecodan.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+}
 async function load(){
  let id=++seq
  try{
@@ -447,11 +483,14 @@ async function load(){
  else {if(!$('from').value||!$('to').value)return;q.set('from',new Date($('from').value+'T00:00:00')/1000);q.set('to',new Date($('to').value+'T23:59:59')/1000)}
  let get=async params=>{let res=await fetch('/data?'+params,{signal:AbortSignal.timeout(12000)});if(!res.ok)throw Error();return res.json()}
  let a=await get(q),b=h>=24?a:await get(new URLSearchParams({service:a.source,from:now()-86400}))
+ const swap=await legacySwap(a,get)
+ if(swap){correctRoles(a);if(b.source===a.source)correctRoles(b)}
  if(a.placement===undefined&&a.start>=b.start){
   let marker=b.points.findLast(p=>p.metric==='xiaomi_placement_verified'&&p.t&&p.t<a.start)
   if(marker)a.placement=marker.value===1
  }
  if(id!==seq)return
+ $('csv').onclick=swap?correctedCsv:null
  data=a;latest=b;service=a.source
  $('source').replaceChildren(...a.services.map(s=>new Option(label[s],s)));$('source').value=service
  $('links').hidden=!a.local;$('links').innerHTML='<a href="/login/Home">Home</a> · <a href="/login/Classic">Classic</a>'

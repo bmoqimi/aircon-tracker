@@ -49,6 +49,7 @@ async function update(){
  $('progress').replaceChildren()
  if(s.paired){
   $('progress').textContent=s.written+' new values archived'
+  if(!s.physical_positions)return // Legacy status timestamps use the archived names.
   for(let [name,t] of Object.entries(s.readings)){
    let row=document.createElement('p');row.textContent=name+' · '+(t?new Date(t*1000).toLocaleString():'No samples');$('progress').append(row)
   }
