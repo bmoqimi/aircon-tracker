@@ -7,7 +7,7 @@ from urllib.request import build_opener, ProxyHandler
 import asyncio
 import event_worker
 from history import History
-from weather import match_source, refresh, _LocalOnly
+from weather import match_source, refresh, _LocalOnly, next_refresh
 
 
 async def watch():
@@ -25,9 +25,9 @@ async def watch():
             h = History()
             with closing(h.db):
                 source = match_source(h, data)
-                if time.monotonic() >= due:
+                if time.time() >= due:
                     print("Weather", (await refresh(h,source))["status"],flush=True)
-                    due = time.monotonic()+3600
+                    due = time.time()+next_refresh()
             print(event_worker.refresh(),flush=True)
             retry = 0
         except Exception as exc:

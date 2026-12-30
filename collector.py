@@ -128,7 +128,7 @@ async def city_weather(history,source,state):
             state["reports"]["weather"] = result["status"]
         except Exception:
             state["reports"]["weather"] = "Weather unavailable"
-        await asyncio.sleep(3600)
+        await asyncio.sleep(weather.next_refresh())
 
 
 async def collect(service,account,history,state,success):

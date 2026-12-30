@@ -7,6 +7,12 @@ from history import History
 import weather as w
 
 
+class Schedule(unittest.TestCase):
+    def test_clock_hour(self):
+        self.assertEqual(w.next_refresh(7200),3600)
+        self.assertEqual(w.next_refresh(10799.5),0.5)
+
+
 def payload(times):
     units = {"time": "unixtime"}
     data = {"time": times}

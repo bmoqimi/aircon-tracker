@@ -18,6 +18,8 @@ The [historical API](https://open-meteo.com/en/docs/historical-weather-api) supp
 
 ## Collection and troubleshooting
 
+Refreshes follow the clock hour. The dashboard draws each model value as a step for up to one hour, with its source time in the tooltip. Gaps stay open. During a delayed update the summary can show the preceding hour with a warning. The chart and CSV do not add measurements for a missing hour.
+
 Call `await weather.refresh(history, source)` hourly for an authenticated source. Collection covers the smaller of 400 days and ECODAN_DAYS. Each source uses its own SQLite weather_cache day checkpoints. Complete blocks are skipped on repeat runs. Missing fields are retried on the next refresh. HTTP 429 pauses further requests for the pass. Temporary network or server failures receive two retries after two and four seconds. The collector uses Python's standard HTTPS client with certificate verification.
 
 To update the already running local Home feed once, run this from the project directory in PowerShell.

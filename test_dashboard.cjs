@@ -34,4 +34,15 @@ for(const analysis of [undefined,{stats:{dhw_count:1},events:[],incidents:[],dai
     if(group==='energy')assert.match(elements.legend.children[0].lastChild.textContent,/missing/)
   }
 }
+assert.equal(vm.runInContext('JSON.stringify(weatherIntervals([[3600,12],[10800,16]],4500,11200))',ctx),
+  '[[4500,7200,12,3600],[10800,11200,16,10800]]')
+ctx.historyWindow={...ctx.fixture,start:t-86400,points:[{metric:'weather_temperature',t:t-5400,value:11.2}]}
+elements.group.value='weather'
+vm.runInContext('latest=historyWindow;data={...fixture,points:[]};render()',ctx)
+assert.match(elements.weatherTime.textContent,/update delayed/)
+assert.equal(elements.weather.children[0].lastChild.textContent,'11.2°C')
+elements.chart.onpointermove({offsetX:60})
+assert.match(elements.tip.textContent,/Barcelona 11.2/)
+elements.chart.onpointermove({offsetX:300})
+assert.doesNotMatch(elements.tip.textContent,/Barcelona/)
 console.log('Dashboard smoke checks passed')

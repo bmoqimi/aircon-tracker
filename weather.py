@@ -15,6 +15,14 @@ from history import DAYS, History, ROOT
 
 HOUR = 3600
 DAY = HOUR * 24
+
+
+def next_refresh(now=None):
+    """Wait for the next clock hour, independent of collector start time."""
+    now = time.time() if now is None else now
+    return HOUR - now % HOUR
+
+
 FEEDS = {
     "archive": "https://archive-api.open-meteo.com/v1/archive",
     "recent": "https://api.open-meteo.com/v1/forecast",

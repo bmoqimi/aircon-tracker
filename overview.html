@@ -59,6 +59,9 @@ function segments(rows){
  }
  return out
 }
+function weatherIntervals(line,start,end){
+ return line.map(([t,v])=>[Math.max(start,t),Math.min(end,t+3600),v,t]).filter(([a,b])=>b>a)
+}
 function draw(){
  if(!data)return
  const c=$('chart'),w=c.clientWidth,h=265,d=devicePixelRatio,ctx=c.getContext('2d')
@@ -72,6 +75,10 @@ function draw(){
  const flags=keys.map((k,i)=>{
   const metric=report[k]||k
   let extra=points.filter(p=>p.t&&(p.metric===metric||(k==='target'&&p.metric==='tank_target_temperature'))).map(p=>[p.t,p.value])
+  if(k.startsWith('weather_')&&latest&&latest.source===data.source&&latest.start<start){
+   const prior=latest.points.findLast(p=>p.metric===k&&p.t<start&&start-p.t<3600)
+   if(prior)extra.unshift([prior.t,prior.value])
+  }
   if(k==='bedroomDelta')extra=bedroomPairs(points,data.placement)
   if(k==='delta'){
    const returns=new Map(points.filter(p=>p.t&&p.metric==='return_temperature').map(p=>[p.t,p.value]))
@@ -81,7 +88,7 @@ function draw(){
   if(!extra.length)return lines[i].length?'':' · missing'
   const mixed=lines[i].length>0
   lines[i]=Array.from(new Map([...extra,...lines[i]])).sort((a,b)=>a[0]-b[0])
-  return mixed?' · polls + report':k.startsWith('weather_')?' · model':' · report'
+  return mixed?' · polls + report':k.startsWith('weather_')?' · hourly model':' · report'
  })
  $('legend').replaceChildren()
  keys.forEach((k,i)=>{let b=block($('legend'),'span','');block(b,'b','● ').style.color=colors[i];block(b,'span',names[k]+flags[i])})
@@ -93,7 +100,16 @@ function draw(){
  ctx.font='12px system-ui';ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--muted')
  for(let i=0;i<5;i++){let v=lo+i*(hi-lo)/4;ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--muted');if(!blank)ctx.fillText(v.toFixed(1),0,y(v)+4);ctx.fillStyle='#8099aa38';ctx.fillRect(40,y(v),w-54,1)}
  for(let e of periods)if(['Heating interruption','Confirmed defrost','Hot water','Defrost reported','Possible defrost','Legionella','Freeze protection'].includes(e.mode)){ctx.fillStyle=e.mode==='Hot water'?'#f0aa4435':e.mode==='Heating interruption'?'#d4569229':'#58aafa30';ctx.fillRect(x(e.first.t),20,Math.max(2,x(e.last.t)-x(e.first.t)),206)}
+ const hourly=lines.map((l,i)=>keys[i].startsWith('weather_')?weatherIntervals(l,start,end):null)
  lines.forEach((line,i)=>{ctx.strokeStyle=ctx.fillStyle=colors[i];ctx.lineWidth=2;ctx.beginPath();let last=null
+ if(hourly[i]){
+  for(let [a,b,v,t] of hourly[i]){
+   if(a===last)ctx.lineTo(x(a),y(v));else ctx.moveTo(x(a),y(v))
+   ctx.lineTo(x(b),y(v));last=b
+   if(t>=start)ctx.fillRect(x(t)-2,y(v)-2,4,4)
+  }
+  ctx.stroke();return
+ }
  for(let [t,v] of line){if(last===null||t-last>(group==='energy'||keys[i].startsWith('weather_')?3700:flags[i]===' · report'?950:105)){ctx.moveTo(x(t),y(v));ctx.fillRect(x(t)-2,y(v)-2,4,4)}else ctx.lineTo(x(t),y(v));last=t}ctx.stroke()})
  ctx.fillStyle='#ce7330';for(let p of points)if(p.metric==='error_event'&&p.t)ctx.fillRect(x(p.t),15,3,214)
  ctx.fillStyle='#db5672';for(let t of marks)ctx.fillRect(x(t),18,2,210)
@@ -102,9 +118,22 @@ function draw(){
  for(let i=0;i<=count;i++){let t=start+(end-start)*i/count;ctx.fillText(end-start>86400?fmt(t).slice(0,6):fmt(t,false),Math.min(w-25,x(t)),250)}
  if(blank)ctx.fillText('No measurements in this range',w/2,125)
  $('caption').textContent=({bedroomRH:'%',humidity:'%',wind:'km/h',rain:'mm',energy:'Hourly kWh · estimates where declared',hz:keys[0]==='hz'?'Hz':'Compressor state',delta:'°C'}[group]||'°C')+' · Madrid time · Amber for DHW, blue for protection or defrost, pink for interruptions, red for markers. Missing intervals stay open.'
+ if(hourly.some(Boolean))$('caption').textContent+=group==='rain'?' Each step shows the preceding hour’s total at its report time.':' Each step shows the hourly estimate until the next clock hour.'
  $('tip').textContent=blank?'':'Point at a sample to see its time and value.'
  c.onpointermove=ev=>{
   let time=start+(ev.offsetX-42)*(end-start)/Math.max(w-62,1),near=null
+  if(hourly.some(Boolean)){
+   const items=lines.map((l,i)=>{
+    if(hourly[i]){
+     const p=hourly[i].find(([a,b])=>a<=time&&time<b)
+     return p?names[keys[i]]+' '+p[2]+' ('+fmt(p[3],false)+')':null
+    }
+    const p=l.reduce((best,z)=>Math.abs(z[0]-time)<Math.abs((best?.[0]??Infinity)-time)?z:best,null)
+    return p&&Math.abs(p[0]-time)<=105?names[keys[i]]+' '+p[1]:null
+   }).filter(Boolean)
+   $('tip').textContent=[fmt(time),...(items.length?items:['No sample'])].join(' · ')
+   return
+  }
   for(let line of lines)for(let [t] of line)if(near===null||Math.abs(t-time)<Math.abs(near-time))near=t
   if(near==null)return
   $('tip').textContent=[fmt(near),...lines.map((l,i)=>{let p=l.find(z=>z[0]===near);return p?names[keys[i]]+' '+Number(p[1].toFixed(3)):null}).filter(Boolean)].join(' · ')
@@ -125,8 +154,13 @@ function cityAt(points,t){
 function showHistory(points){
  let weather=$('weather'),info=$('historyInfo'),errors=$('faults')
  weather.replaceChildren();info.replaceChildren();errors.replaceChildren()
- const w=cityAt(points,data.end)
- $('weatherTime').textContent=w.t?fmt(w.t):'No hour at range end'
+ const until=Math.min(data.end,now())
+ let w=cityAt(points,until),delayed=false
+ if(!w.t&&latest?.source===data.source&&until>=latest.start&&until<=latest.end){
+  w=cityAt(latest.points,until)
+  if(!w.t){w=cityAt(latest.points,until-3600);delayed=!!w.t}
+ }
+ $('weatherTime').textContent=w.t?fmt(w.t)+(delayed?' · Last available hour, update delayed':' · Hourly estimate'):'No hour at range end'
  for(let [k,[name,unit]] of Object.entries(cityFields))tile(weather,name,measure(w[k],unit))
  let groups={},codes=new Map()
  for(let p of points){
