@@ -5,7 +5,7 @@
 <h1>Bedroom monitors</h1>
 <p>Read temperature and humidity from two Bluetooth sensors through Xiaomi Home. This uses the community mijiaAPI client. Xiaomi sign-in may grant wider account access than these readings. The tracker only requests device discovery and sensor history.</p>
 <section><p>Open <b>Xiaomi Home</b> on your phone and sign in to the account that shows both sensors. Use the app’s <b>Scan</b> option. Avoid the phone camera and browser.</p><div id=signin><label>Account region <select id=region><option value=de>Europe</option><option value=cn>Mainland China</option></select></label>
-<label><input id=autoPair type=checkbox> Start recording automatically if exactly one sensor named ceiling and one named floor are found. Placement stays unconfirmed.</label>
+<label><input id=autoPair type=checkbox> Start recording automatically if exactly one sensor named ceiling and one named floor are found. Keeps the saved placement status for the same pair.</label>
 <button id=login>Show Xiaomi sign-in QR</button></div>
 <p id=status role=status>Checking local connection…</p>
 <img id=qr hidden alt="Scan this QR with Xiaomi Home">

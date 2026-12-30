@@ -35,7 +35,38 @@ class Gateway(unittest.IsolatedAsyncioTestCase):
             start.assert_not_called()
             client.get_devices_list.return_value=devices[:3]
             await x.discover(state)
-            start.assert_called_once_with(state,{"ceiling":"blt.2","floor":"blt.1"},False)
+            start.assert_called_once_with(state,{"ceiling":"blt.2","floor":"blt.1"},None)
+
+    async def test_auto_pair_from_login_form(self):
+        client=TestClient(TestServer(x.create()))
+        await client.start_server()
+        try:
+            gateway=Mock()
+            gateway.get_devices_list.return_value=[dict(name=p,model="miaomiaoce.sensor_ht.t2",did="blt."+p)
+                                                    for p in ("ceiling","floor")]
+            with patch.object(x,"qr_start",return_value=(gateway,{},b"dummy")),patch.object(x,"start_monitor") as start:
+                headers={"Host":x.HOST,"Origin":"http://"+x.HOST}
+                result=await client.post("/login",headers=headers,data={"region":"de","auto_pair":"yes"})
+                self.assertEqual(result.status,200)
+                for _ in range(50):
+                    if not (await (await client.get("/status",headers=headers)).json())["busy"]:
+                        break
+                start.assert_called_once()
+        finally:
+            await client.close()
+
+    def test_mibeacon_values(self):
+        c=Mock()
+        t=int(time.time())
+        c._request.return_value=[dict(time=t,value='["f200"]'),dict(time=t-1,value="f6ff"),
+                                 dict(time=t-2,value="ffff",did="other")]
+        rows,cursor=x.page(c,"a","ceiling","temperature",t,t)
+        self.assertEqual([r["temperature"] for r in rows],[24.2,-1])
+        self.assertEqual(cursor,t-2)
+        c._request.return_value=[dict(time=t*1000,value="1202")]
+        self.assertEqual(x.page(c,"a","floor","humidity",t,t)[0][0]["humidity"],53)
+        c._request.return_value=[dict(time=t-401*86400,value="1202")]
+        self.assertEqual(x.page(c,"a","floor","humidity",t,t),([],None))
 
     async def test_device_failure_separate_from_login(self):
         state={}

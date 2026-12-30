@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import tempfile
+import subprocess
+import sys
 import time
 from urllib.request import build_opener, ProxyHandler
 
@@ -48,37 +50,53 @@ def sensors(devices):
     return result
 
 
+class FormatError(ValueError):
+    pass
+
+
 def page(client, device, placement, field, end, now):
     key = PROPS[field]
     start = now - DAYS*86400
     values = client._request("/user/get_user_device_data", dict(
-        did=device, key=key, type="prop", time_start=start, time_end=end, limit=LIMIT))
+        did=device, key=key, type="prop", time_end=end, limit=LIMIT))
     if not isinstance(values,list):
-        raise ValueError("Unrecognised history")
-    rows = []
+        raise FormatError("expected history list")
+    pending=[]
     for r in values:
         if not isinstance(r,dict) or r.get("did",device)!=device or str(r.get("key",key))!=key:
             continue
         t = r.get("time")
-        if not isinstance(t,(str,int)) or not str(t).isdigit() or not start<=int(t)<=end:
+        if not isinstance(t,(str,int)) or not str(t).isdigit():
             continue
-        v = r.get("value")
-        if isinstance(v,str):
-            try:
-                v=json.loads(v)
-            except ValueError:
-                continue
-        if isinstance(v,list) and len(v)==1:
-            v=v[0]
-        if isinstance(v,str) and re.fullmatch(r"-?\d+(?:\.\d+)?",v):
-            v=float(v)
-        lo,hi = bedroom.LIMITS[field]
+        t=int(t)
+        if 10**12<=t<10**13:
+            t//=1000
+        if t<=end:
+            pending.append((t,r.get("value")))
+    if values and not pending:
+        raise FormatError("unmatched property or timestamp")
+    pending=[r for r in pending if r[0]>=start]
+    if not pending:
+        return [],None
+    # Keep decoding independent of the long-lived QR session. Only values cross
+    # this boundary, never the API client, credentials or device identifiers.
+    output=subprocess.run([sys.executable,"-I",str(Path(__file__).with_name("xiaomi_values.py"))],
+        input=json.dumps([field,[v for _,v in pending]]),text=True,capture_output=True,
+        check=True,timeout=10)
+    decoded=json.loads(output.stdout)
+    lo,hi=bedroom.LIMITS[field]
+    rows=[]
+    for (t,_),v in zip(pending,decoded,strict=True):
         if type(v) in (float,int) and lo<=v<=hi:
-            rows.append({"placement":placement,"t":int(t),field:v})
-    if values and not rows:
-        raise ValueError("Unverified sensor format")
-    cursor=min((r["t"] for r in rows),default=start)-1
-    return rows, cursor if cursor>=start and rows else None
+            rows.append({"placement":placement,"t":t,field:v})
+    if not rows:
+        sample=pending[0][1]
+        shape=type(sample).__name__
+        if isinstance(sample,(str,list,dict)):
+            shape+=f" length {len(sample)}"
+        raise FormatError("unsupported measurement "+shape)
+    cursor=min(t for t,_ in pending)-1
+    return rows, cursor if cursor>=start else None
 
 
 def new_client(region):
@@ -139,7 +157,8 @@ def bind(h,src,devices,verified):
         h.db.execute("INSERT OR IGNORE INTO bedroom_binding VALUES(?,?)",(src,fingerprint))
         if h.db.execute("SELECT digest FROM bedroom_binding WHERE src=?",(src,)).fetchone()[0]!=fingerprint:
             raise ValueError("Sensor assignment changed")
-    placement(h,src,verified)
+    if verified is not None:
+        placement(h,src,verified)
 
 
 def placement(h,src,verified):
@@ -205,6 +224,8 @@ def active_check():
 
 
 def reason(exc):
+    if isinstance(exc,FormatError):
+        return str(exc)
     if type(exc).__name__ in ("APIError","LoginError"):
         code=re.match(r"code: (-?[0-9]{1,10}),",str(exc))
         if code:
@@ -226,7 +247,7 @@ async def discover(state):
                      else f"Sign-in approved. Found {len(found)} compatible monitors among {len(devices)} devices. Check the region and gateway.")
         if state.get("auto_pair") and (devices_by_name:=named_pair(found)):
             try:
-                start_monitor(state,devices_by_name,False)
+                start_monitor(state,devices_by_name,None)
             except web.HTTPException:
                 state["message"]="Signed in. Check the Home feed and saved sensor assignment before collecting."
     except Exception as exc:
@@ -330,6 +351,7 @@ def create():
             if region not in REGIONS:
                 raise web.HTTPBadRequest()
             state.update(found=[],message="Requesting a Xiaomi QR code…",paired=False)
+            state["auto_pair"]=data.get("auto_pair")=="yes"
             state["task"]=asyncio.create_task(authenticate(state,region))
         else:
             try:
