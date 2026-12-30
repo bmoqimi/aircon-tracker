@@ -1,0 +1,101 @@
+# Fan-coil observations and simulation
+
+The optional worker records signals from one known local thermostat and a separately timestamped pipe thermometer. It cannot change equipment. It supplies no actuator, no Tuya write path and no automatic start. The model BAC-3000ALW, the individual thermostat's datapoints, the BLDC motor interface, valve behaviour and independent fan operation still require hardware verification. No hardware evidence can be inferred from the automated fixtures.
+
+## First use
+
+Run the following commands in PowerShell from the project directory, after installing the main tracker. Only a thermostat requires the optional package.
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-tuya.txt
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\EcodanMonitor" | Out-Null
+~~~
+
+Place a JSON object in **%LOCALAPPDATA%\EcodanMonitor\thermostat.json**. Keep device identifiers and secrets out of the file. The worker refuses unknown top-level configuration keys. Start with the pipe-only example below. It runs without a Tuya connection and abstains from fan decisions.
+
+~~~json
+{
+  "service": "Home",
+  "pipe": true,
+  "independent": false,
+  "interval": 60,
+  "stale": 105,
+  "low": 28,
+  "high": 32,
+  "delay": 120,
+  "restore_delay": 120
+}
+~~~
+
+Set service to Home or Classic, matching the registered feed on port 18793. Times are seconds and temperatures are Celsius. A separate local sensor logger must replace **inlet.json** in the same folder atomically at each measurement. Each object requires a numeric celsius and the actual observation time, including UTC offset. The example below is a schema illustration, not a reading to reuse.
+
+~~~json
+{"celsius": 29.4, "observed_at": "2026-01-01T10:00:00+01:00"}
+~~~
+
+Use a verified fan-coil inlet measurement. Neither tank nor system flow is a substitute. Keep pipe set to false for thermostat-only logging. Restart the optional worker after a configuration change.
+
+## Local thermostat
+
+After registering the unit in the manufacturer's supported app, confirm that local status is supported and obtain its device ID, local key, assigned LAN address and protocol version through your authorized account. The tracker performs no device scans, enrollment, key retrieval or guesses. Do not supply a Wi-Fi password or cloud password. To store the device-specific local key, replace YOUR_DEVICE_ID with the Tuya ID and type the local key at the hidden Windows prompt.
+
+~~~powershell
+cmdkey.exe /generic:EcodanTracker/Tuya /user:YOUR_DEVICE_ID /pass
+~~~
+
+Add address (a private IPv4 string), version (the confirmed numeric Tuya protocol version) and fields (initially an empty object) to the configuration. The worker uses one explicit address and TinyTuya's [Device.status read API](https://github.com/jasonacox/tinytuya/blob/master/API.md). It never connects to arbitrary discovered devices. If a local read fails, verify the registered identity, IP address, version and whether another client is holding the device connection. A failed local read does not prove the equipment is offline.
+
+~~~powershell
+.\.venv\Scripts\python.exe thermostat.py inspect
+~~~
+
+Inspect lists returned datapoint IDs, value types and explicitly mapped values. It suppresses raw responses and identifiers. Match each datapoint against the specific product schema, the physical display and observed changes. Unknown or absent values remain null. Each field entry needs a unique dp, the confirmed decimal ID as a string. Configure only verified fields.
+
+| fields key | Meaning and conversion |
+| --- | --- |
+| power | Direct boolean, or an explicit map to JSON booleans |
+| thermostat_mode | Explicit map to heating, cooling, ventilation or auto |
+| room, target | Raw numeric datapoint divided by a confirmed divisor of 1, 2, 10 or 100 |
+| fan | Explicit map to low, medium, high, auto or off |
+| valve | Direct boolean or map. Record whether the schema describes demand or feedback |
+| fan_inhibited | Separate optional boolean or map for reported inhibition |
+
+For example, the shape of one field specification is `{"dp":"ID","map":{"DEVICE_HEAT_VALUE":"heating"}}`. Replace both placeholders after observing the actual device. A map's keys are strings. For boolean inputs use lowercase true and false as keys. Do not copy fixture IDs. A thermostat mode alone does not demonstrate that the fan can stop independently.
+
+## Monitoring
+
+Keep the main tracker running. From a separate PowerShell window run one read or start recurring observations.
+
+~~~powershell
+.\.venv\Scripts\python.exe thermostat.py once
+.\.venv\Scripts\python.exe thermostat.py watch
+~~~
+
+The worker reads only the selected service at 127.0.0.1:18793. It records local poll time, plant mode and timestamp, normalized thermostat observations, inlet value and timestamp, diagnostic state, and simulation decisions in **private-data/thermostat.sqlite**. Polls and policy changes follow the main ECODAN_DAYS retention setting. Stop with Ctrl+C. Use one worker per installation. The local database is separate from Home and Classic histories.
+
+~~~powershell
+.\.venv\Scripts\python.exe thermostat.py show
+.\.venv\Scripts\python.exe thermostat.py evidence
+~~~
+
+Evidence counts the last 5,000 samples, including observed power-down transitions within the freshness window, coincident changes in the valve signal, and reported fan-off or inhibition while the valve signal is on. A demand bit is not proof of actual water circulation. A shared timestamp cannot establish causation or independent writability. Review these signals against physical observations and the verified interface documentation before considering any future control. The worker never switches off the thermostat to test it.
+
+## Simulation only
+
+The simulator defaults to disabled. The emergency disable and manual override flags persist in SQLite. They take effect in the latest view immediately and invalidate any pending transitions before the next worker decision. Run these commands in a second window as needed. None sends an equipment command.
+
+| Command after thermostat.py | Effect |
+| --- | --- |
+| disable | Emergency stop of simulation. Read-only monitoring continues |
+| override | Suspend decisions for manual operation |
+| resume | Clear manual override. Does not enable a disabled simulation |
+| enable | Enable hypothetical decisions only. Does not clear manual override |
+
+The independent flag must remain false until the installed hardware's fan-only behaviour has been verified. A hypothetical inhibition needs confirmed heating mode, an identified running fan setting, independent operation, fresh equipment, cloud and inlet observations, and a sustained inlet below the low threshold. A DHW or defrost indication alone never suffices. Restoration requires space-heating mode and a sustained inlet above the high threshold. The study remembers the previous setting and records it in the hypothetical restore decision. It does not write that setting. Changes in fan setting, stale or missing readings, clock reversal, gaps, manual override, a cloud outage, cooling and protected modes cancel pending decisions. Duplicate sensor observations do not advance the timers. The proposed 28 and 32 degree thresholds and 120-second delays are uncalibrated. They imply no recommendation for this installation.
+
+Raw tracker CSV can also be replayed offline. To study a properly joined recording supply extra columns inlet, inlet_time (ISO timestamp with offset), fan, heating=1 and independent=1, and optionally override=1. Ordinary exports will abstain when these signals are absent.
+
+~~~powershell
+.\.venv\Scripts\python.exe simulation.py .\recording.csv --simulate --low 28 --high 32 --delay 120 --restore-delay 120 --stale 105
+.\.venv\Scripts\python.exe -m unittest -v test_thermostat test_simulation
+~~~
