@@ -12,7 +12,7 @@ async def run():
     v._state={"OperationMode":1,"TankWaterTemperature":42}
     assert m.classic(v)[:4]==("Hot water",42,None,38)
     v._state={"OperationMode":2,"DefrostMode":2}
-    assert m.classic(v)[0]=="Possible defrost"
+    assert m.classic(v)[0]=="Space heating" and m.classic(v)[-1]==2
     with tempfile.TemporaryDirectory() as path:
         m.DATA=m.Path(path)
         state={}

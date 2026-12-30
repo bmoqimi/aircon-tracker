@@ -7,7 +7,7 @@ from aiohttp import web, ClientSession, ClientTimeout
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv("LOCALAPPDATA", str(ROOT))) / "EcodanMonitor"
 FIELDS = "tank target flow return_water room outdoor flag".split()
-CLASSIC = {"heat_water":"Hot water","heat_zones":"Space heating","defrost":"Possible defrost",
+CLASSIC = {"heat_water":"Hot water","heat_zones":"Space heating","defrost":"Defrost reported",
            "legionella":"Legionella","idle":"Idle","cool":"Cooling","standby":"Standby"}
 HOME = {"Heating":"Space heating","Heat":"Space heating","HeatZones":"Space heating",
         "HotWater":"Hot water","FreezeStat":"Freeze protection","Stop":"Idle",
@@ -24,8 +24,6 @@ def number(v):
 def reading(mode, get):
     keys = "TankWaterTemperature SetTankWaterTemperature FlowTemperature ReturnTemperature RoomTemperatureZone1 OutdoorTemperature DefrostMode"
     vals = [number(get(k)) for k in keys.split()]
-    if vals[-1] == 2 and mode in ("Space heating","Idle","Unknown","Standby"):
-        mode = "Possible defrost"
     return (mode,*vals)
 
 def classic(unit):
@@ -180,11 +178,11 @@ async def main():
     try:
         for host in hosts:
             try:
-                await web.TCPSite(runner,host,8787).start()
-                print(f"Open http://{host}:8787")
+                await web.TCPSite(runner,host,18789).start()
+                print(f"Open http://{host}:18789")
             except OSError:
                 if host=="127.0.0.1":
-                    sys.exit("Cannot start on port 8787. Check for an existing monitor.")
+                    sys.exit("Cannot start on port 18789. Check for an existing monitor.")
                 print("LAN unavailable. Using PC only.")
         await asyncio.gather(*(monitor(states[s],s,accounts[s]) for s in services),asyncio.Event().wait())
     finally:

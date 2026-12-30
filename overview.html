@@ -1,0 +1,134 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ecodan · Heating monitor</title>
+<style>
+:root{color-scheme:light dark;--bg:#eff3f3;--paper:white;--ink:#152e38;--muted:#54707a;--line:#dce6e8;--accent:#007970}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1a20;--paper:#162730;--ink:#ecf7f7;--muted:#a3bec7;--line:#314851;--accent:#66dbbb}}
+*{box-sizing:border-box}body{margin:auto;max-width:1180px;padding:24px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}header,nav,.line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+header{margin-bottom:20px}header b{font-size:21px;letter-spacing:-.7px}b strong{color:var(--accent)}a{color:var(--accent)}button,select,input,.btn{font:inherit;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 12px;cursor:pointer;text-decoration:none}button:disabled{opacity:.5;cursor:default}
+section,details{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:22px;margin-bottom:16px}summary{cursor:pointer;font-weight:650}
+.hero{background:linear-gradient(112deg,#0b3344,#105451);color:white;border:0;padding:26px}.hero small{color:#b8d7dc}small,.sub{font-size:13px;color:var(--muted)}h1{font-size:clamp(30px,5vw,46px);margin:2px 0;letter-spacing:-1.5px}h2{font-size:18px;margin:0}#mark{background:#c9f6e8;color:#093e41;font-weight:650;border:0}#metrics,.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:14px;margin-top:18px;border-top:1px solid #93afb54d;padding-top:16px}#metrics b,.stats b{display:block;font-size:23px}
+canvas{display:block;width:100%;height:265px}#legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;font-size:14px}.item{margin-top:12px;border-top:1px solid var(--line);padding-top:12px;overflow-wrap:anywhere}.scroll{max-height:360px;overflow:auto}#feedback{font-weight:bold}#source{max-width:210px}
+@media(max-width:650px){body{padding:10px}section,details,.hero{padding:15px}#metrics,.stats{grid-template-columns:repeat(2,1fr)}nav{gap:7px}input{max-width:100%}button,select,.btn{font-size:14px}}
+</style>
+<header><b><strong>◉</strong> Ecodan &nbsp; <small>Barcelona · Read only</small></b><nav><select id=source aria-label="Source"></select><span id=links></span></nav></header>
+<section class=hero><div class=line><small id=status>Connecting</small><button id=mark disabled>❄ &nbsp; Cold air now</button></div>
+<h1 id=mode>Waiting for readings</h1><small id=fresh></small><div id=metrics></div><div id=feedback role=status></div></section>
+<section><div class=line><h2>Measurements</h2><nav><select id=group aria-label="Measurement"><option value=water>Water</option><option value=air>Room & outdoor</option><option value=delta>Flow − return</option><option value=hz>Compressor</option><option value=energy>Energy report</option></select>
+<select id=range aria-label="Time range"><option value=1>1 hour</option><option value=6 selected>6 hours</option><option value=24>24 hours</option><option value=168>7 days</option><option value=720>30 days</option><option value=0>Custom</option></select>
+<a id=csv class=btn>CSV ↓</a></nav></div>
+<div id=custom hidden><label>From <input id=from type=date></label> <label>Through <input id=to type=date></label> <button id=apply>Apply</button> <small>PC dates</small></div>
+<div id=legend></div><canvas id=chart></canvas><small id=caption></small><div class=stats id=stats></div></section>
+<section><h2>Cold-air markers & operating periods</h2><p class=sub id=diagnosis></p><div id=events class=scroll></div></section>
+<details><summary>API coverage & last readings in range</summary><div id=coverage></div></details>
+<details><summary>Daily comparison · Madrid time</summary><div id=days></div></details>
+<footer class=sub>System readings do not establish fan-coil inlet temperature or airflow. Heating mode is not proof of heat delivery. No equipment controls are enabled.</footer>
+<script>
+'use strict'
+const $=id=>document.getElementById(id),fmt=(t,date=true)=>new Date(t*1000).toLocaleString('en-GB',{timeZone:'Europe/Madrid',...(date?{day:'2-digit',month:'short'}:{}),hour:'2-digit',minute:'2-digit'}),now=()=>Math.floor(Date.now()/1000)
+const label={Live:'Home · original feed',Home:'MELCloud Home',Classic:'MELCloud Classic'}
+let service=new URLSearchParams(location.search).get('service')||'',data,seq=0,periods=[],latest
+function block(parent,tag,text,cls=''){let e=document.createElement(tag);e.className=cls;e.textContent=text;parent.append(e);return e}
+function tile(parent,name,value){let e=block(parent,'div','');block(e,'small',name);block(e,'b',value)}
+function temp(v){return Number.isFinite(v)?v.toFixed(1)+'°':'—'}
+function mins(s){return Math.round(s/60)+' min'}
+function segments(rows){
+ let out=[],prev=null
+ for(let r of rows){
+  let x=out.at(-1),mode=r.mode||'Unknown'
+  if(!x||mode!==x.mode||r.t-x.last.t>105){x={mode,first:r,last:r,prev:prev&&r.t-prev.t<=105?prev:null,seconds:0};out.push(x)}
+  x.last=r;x.seconds=r.t-x.first.t;prev=r
+ }
+ return out
+}
+function draw(){
+ if(!data)return
+ const c=$('chart'),w=c.clientWidth,h=265,d=devicePixelRatio,ctx=c.getContext('2d')
+ c.width=w*d;c.height=h*d;ctx.scale(d,d)
+ let {rows,points,marks,start,end}=data,group=$('group').value
+ const names={tank:'Tank',target:'Tank target',flow:'Flow',return_water:'Return',outdoor:'Outdoor',room:'Zone 1',room_target:'Room target',delta:'Flow − return',hz:'Frequency',energy:'Energy'}
+ const colors=['#8c76e8','#8599a5','#ea8844','#19b396','#4296da']
+ const keys={water:['tank','target','flow','return_water'],air:['outdoor','room','room_target'],delta:['delta'],hz:['hz'],energy:['energy']}[group]
+ let lines=keys.map(k=>rows.map(r=>[r.t,k==='delta'&&Number.isFinite(r.flow)&&Number.isFinite(r.return_water)?r.flow-r.return_water:r[k]]).filter(x=>Number.isFinite(x[1])))
+ const report={flow:'flow_temperature',return_water:'return_temperature',room:'room_temperature',energy:'energy'}
+ const flags=keys.map((k,i)=>{
+  if(lines[i].length)return ''
+  lines[i]=points.filter(p=>p.metric===report[k]&&p.t).map(p=>[p.t,p.value])
+  return lines[i].length?' · report':' · missing'
+ })
+ if(group==='delta'&&!lines[0].length){
+  let returns=new Map(points.filter(p=>p.t&&p.metric==='return_temperature').map(p=>[p.t,p.value]))
+  lines[0]=points.filter(p=>p.metric==='flow_temperature'&&returns.has(p.t)).map(p=>[p.t,p.value-returns.get(p.t)])
+  if(lines[0].length)flags[0]=' · report'
+ }
+ $('legend').replaceChildren()
+ keys.forEach((k,i)=>{let b=block($('legend'),'span','');block(b,'b','● ').style.color=colors[i];block(b,'span',names[k]+flags[i])})
+ let lo=Infinity,hi=-Infinity
+ for(let line of lines)for(let [,v] of line){lo=Math.min(lo,v);hi=Math.max(hi,v)}
+ const blank=!isFinite(lo)
+ if(blank){lo=0;hi=1}else{lo=Math.floor(lo)-1;hi=Math.ceil(hi)+1}
+ const x=t=>42+(w-62)*(t-start)/Math.max(1,end-start),y=v=>226-200*(v-lo)/(hi-lo)
+ ctx.font='12px system-ui';ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--muted')
+ for(let i=0;i<5;i++){let v=lo+i*(hi-lo)/4;ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--muted');if(!blank)ctx.fillText(v.toFixed(1),0,y(v)+4);ctx.fillStyle='#8099aa38';ctx.fillRect(40,y(v),w-54,1)}
+ for(let e of periods)if(['Hot water','Defrost reported','Possible defrost','Legionella','Freeze protection'].includes(e.mode)){ctx.fillStyle=e.mode==='Hot water'?'#f0aa4435':'#58aafa30';ctx.fillRect(x(e.first.t),20,Math.max(2,x(e.last.t)-x(e.first.t)),206)}
+ lines.forEach((line,i)=>{ctx.strokeStyle=ctx.fillStyle=colors[i];ctx.lineWidth=2;ctx.beginPath();let last=null
+ for(let [t,v] of line){if(last===null||t-last>(group==='energy'?5400:flags[i]?950:105)){ctx.moveTo(x(t),y(v));ctx.fillRect(x(t)-2,y(v)-2,4,4)}else ctx.lineTo(x(t),y(v));last=t}ctx.stroke()})
+ ctx.fillStyle='#db5672';for(let t of marks)ctx.fillRect(x(t),18,2,210)
+ ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--muted');ctx.textAlign='center'
+ let count=w<530?2:5
+ for(let i=0;i<=count;i++){let t=start+(end-start)*i/count;ctx.fillText(end-start>86400?fmt(t).slice(0,6):fmt(t,false),Math.min(w-25,x(t)),250)}
+ if(blank)ctx.fillText('No measurements in this range',w/2,125)
+ $('caption').textContent=({energy:'API values · units unverified',hz:'Hz',delta:'°C'}[group]||'°C')+' · Madrid time · Amber = hot water, blue = protection or defrost, red = cold air. Gaps are left open.'
+}
+function render(){
+ let {rows,marks,points}=data,r=latest.rows.at(-1)||{},age=now()-r.t
+ $('status').textContent=latest.status+' '+(latest.vault||'')
+ $('mode').textContent=(age>105?'Last known · ':'')+(r.mode||'Waiting for readings')
+ $('fresh').textContent=r.t?'Poll '+fmt(r.t)+' · '+(age>105?'Stale':'Last '+mins(age))+' · Device time '+(r.device_time||'unknown'):''
+ $('metrics').replaceChildren()
+ for(let [key,name] of Object.entries({tank:'Tank',target:'Tank target',flow:'Flow',return_water:'Return',room:'Zone 1',outdoor:'Outdoor'}))tile($('metrics'),name,temp(r[key]))
+ $('mark').hidden=!data.local;$('mark').disabled=!r.t
+ periods=segments(rows);draw()
+ let dhw=periods.filter(e=>e.mode==='Hot water'),df=periods.filter(e=>e.mode==='Defrost reported')
+ const total=xs=>xs.reduce((s,e)=>s+e.seconds,0)
+ let stats=$('stats');stats.replaceChildren()
+ tile(stats,'Polls',rows.length);tile(stats,'DHW periods',dhw.length);tile(stats,'DHW span',mins(total(dhw)));tile(stats,'Defrost reported',df.length||'None seen');tile(stats,'Cold air',marks.length)
+ if(dhw.length){tile(stats,'Mean DHW span',mins(total(dhw)/dhw.length));tile(stats,'Longest DHW',mins(Math.max(...dhw.map(e=>e.seconds))))}
+ const stream=$('events');stream.replaceChildren()
+ $('diagnosis').textContent='Durations are observed spans between polls. Gaps over 105 seconds split periods. A single sample has no measured duration. Device freshness may be unknown.'
+ function event(title,detail){let b=block(stream,'div','','item');block(b,'b',title);block(b,'div',detail,'sub')}
+ for(let t of marks){let before=rows.findLast(v=>v.t<=t&&t-v.t<=105)
+ event('❄ '+fmt(t)+' · Cold air',before?'Previous poll · '+before.mode+' · Flow '+temp(before.flow)+' · Tank '+temp(before.tank)+' · Outdoor '+temp(before.outdoor):'No nearby poll')}
+ periods.forEach((e,i)=>{let n=periods[i+1];if(n?.prev)e.next=n.first})
+ for(let e of periods.slice(-250).reverse()){
+ let a=e.first,b=e.last
+ event(fmt(a.t)+' – '+fmt(b.t,false)+' · '+e.mode+' · '+(e.seconds?mins(e.seconds):'Single poll'),
+ 'Tank before / start / end / after   '+[e.prev,a,b,e.next].map(v=>temp(v?.tank)).join(' / ')+' · Outdoor '+temp(a.outdoor)+' · Flow '+temp(a.flow)+' → '+temp(b.flow)+(e.next?.mode==='Space heating'?' · Heating mode resumed '+fmt(e.next.t,false):''))
+ }
+ let cover=$('coverage');cover.replaceChildren()
+ block(cover,'div','Latest poll fields · '+Object.entries(rows.at(-1)||{}).filter(([k,v])=>v!=null&&k!=='t').map(([k,v])=>k+' = '+v).join(' · '),'item')
+ block(cover,'div','Missing or unverified · '+['flow','return_water','flag','room_target','hz','compressor','pump','valve','humidity','device_time','controller','firmware'].filter(k=>rows.at(-1)?.[k]==null).join(', '),'item')
+ block(cover,'div','Telemetry · '+(Object.entries(data.reports).map(a=>a.join(' ')).join(' · ')||'No separate reports for this feed')+' · '+points.filter(p=>!p.t).length+' points without timezone excluded from charts.','item')
+ let days=$('days');days.replaceChildren();let groups={}
+ for(let v of rows){let k=new Date(v.t*1000).toLocaleDateString('en-CA',{timeZone:'Europe/Madrid'});(groups[k]??=[]).push(v)}
+ for(let [day,rr] of Object.entries(groups).reverse()){let p=segments(rr);block(days,'div',day+' · '+rr.length+' polls · Heating span '+mins(total(p.filter(e=>e.mode==='Space heating')))+' · DHW span '+mins(total(p.filter(e=>e.mode==='Hot water'))),'item')}
+}
+async function load(){
+ let id=++seq
+ try{
+ let h=+$('range').value,q=new URLSearchParams({service})
+ if(h)q.set('from',now()-h*3600)
+ else {if(!$('from').value||!$('to').value)return;q.set('from',new Date($('from').value+'T00:00:00')/1000);q.set('to',new Date($('to').value+'T23:59:59')/1000)}
+ let get=async params=>{let res=await fetch('/data?'+params,{signal:AbortSignal.timeout(12000)});if(!res.ok)throw Error();return res.json()}
+ let a=await get(q),b=h?a:await get(new URLSearchParams({service:a.source,from:now()-86400}))
+ if(id!==seq)return
+ data=a;latest=b;service=a.source
+ $('source').replaceChildren(...a.services.map(s=>new Option(label[s],s)));$('source').value=service
+ $('links').hidden=!a.local;$('links').innerHTML='<a href="/login/Home">Home</a> · <a href="/login/Classic">Classic</a>'
+ $('csv').href='/history.csv?'+q;render()
+ }catch(e){$('status').textContent='Refresh failed · check connection and range';$('mark').disabled=true}
+}
+$('mark').onclick=async()=>{let b=$('mark');b.disabled=true;try{let res=await fetch('/mark?service='+service,{method:'POST'});$('feedback').textContent=res.ok?'Marked at '+fmt(now())+' · '+label[service]:'Marker failed';await load()}catch{$('feedback').textContent='Could not save marker'}finally{b.disabled=false}}
+$('source').onchange=e=>{service=e.target.value;$('feedback').textContent='';load()}
+$('range').onchange=e=>{$('custom').hidden=e.target.value!=='0';load()}
+$('apply').onclick=load;$('group').onchange=draw;window.onresize=draw;load();setInterval(load,20000)
+</script></html>
