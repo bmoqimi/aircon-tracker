@@ -22,6 +22,7 @@ class History:
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS polls(src TEXT,t INTEGER,observed INTEGER,payload TEXT,PRIMARY KEY(src,t));
         CREATE TABLE IF NOT EXISTS reports(src TEXT,metric TEXT,stamp TEXT,t INTEGER,value REAL,received INTEGER,PRIMARY KEY(src,metric,stamp));
+        CREATE INDEX IF NOT EXISTS report_range ON reports(src,coalesce(t,received));
         CREATE TABLE IF NOT EXISTS marks(src TEXT,t INTEGER,PRIMARY KEY(src,t));
         """)
         self.clean_at=0

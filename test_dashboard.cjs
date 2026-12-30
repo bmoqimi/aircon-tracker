@@ -18,13 +18,16 @@ vm.runInContext(script.split('window.onresize=draw;load()')[0],ctx)
 const t=Math.floor(Date.now()/1000)-10
 ctx.fixture={source:'Home',local:true,start:t-3600,end:t,status:'Cloud read OK',active:true,reports:{},
   rows:['Space heating','Hot water','Space heating'].map((mode,i)=>({t:t-120+60*i,mode,tank:42})),
-  marks:[t-60],points:[{metric:'flow_temperature',t,value:37},{metric:'return_temperature',t,value:34}]}
+  marks:[t-60],points:[{metric:'weather_humidity',t:t-120,value:65},{metric:'error_event',t:t-90,value:1},{metric:'error_code_E4',t:t-90,value:1},{metric:'flow_temperature',t,value:37},{metric:'return_temperature',t,value:34}]}
 for(const analysis of [undefined,{stats:{dhw_count:1},events:[],incidents:[],daily:[],insights:[]}]){
   ctx.fixture.analysis=analysis
-  for(const group of ['water','delta','energy','air','hz']){
+  for(const group of ['water','delta','energy','air','hz','zone','weather','humidity','wind','rain']){
     elements.group.value=group
     vm.runInContext('data=latest=fixture;render()',ctx)
     assert.equal(elements.mark.disabled,false)
+    assert.match(elements.faults.children[0].textContent,/E4/)
+    assert.equal(elements.weather.children[1].lastChild.textContent,'65%')
+    if(!analysis)assert.match(elements.events.children[0].lastChild.textContent,/Fault within 10 min/)
     assert.match(elements.status.textContent,/Online/)
     if(group==='delta')assert.match(elements.legend.children[0].lastChild.textContent,/report/)
     if(group==='energy')assert.match(elements.legend.children[0].lastChild.textContent,/missing/)

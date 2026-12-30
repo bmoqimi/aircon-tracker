@@ -1,7 +1,7 @@
 # Heating evidence model
 
 `events.analyze(rows, points, marks)` takes the three values returned by
-`History.read` for one source. It returns `events`, `incidents`, `daily`,
+`History.read` for one source. It returns `events`, `incidents`, `candidates`, `mode_reports`, `daily`,
 `stats`, `coverage` and `insights`. It never changes raw data. All timestamps
 are Unix seconds and all temperatures use °C. Missing statistics are null.
 
@@ -9,7 +9,7 @@ are Unix seconds and all temperatures use °C. Missing statistics are null.
 series for one source** and returns the same result. It atomically rebuilds
 that source's event and incident rows in `derived_events`, keyed by source,
 start time and kind. Call analyze alone for a partial time range. Start and
-end boundaries can change when more readings arrive. The retained polls
+end boundaries can change when more readings arrive. The retained polls, reports and markers
 remain the source of truth.
 
 ## Background materialization
@@ -18,7 +18,7 @@ The tracker runs `event_worker.refresh` in a separate thread every five minutes.
 It uses a dedicated SQLite connection so the collector can keep polling. It
 compares per-source signatures of the append-only poll and marker tables and
 the replace-on-write report table. Changed tails replay from the end of a
-completed heating period before the first changed sample when no compressor
+completed heating period before the first affected ten-minute evidence window when no compressor
 run crosses that cut. If no suitable cut exists, or old data expired, that
 source is rebuilt. The event rows and checkpoint change in one transaction.
 The worker does not need a cloud login. Its summary contains counts only.
@@ -85,3 +85,44 @@ correlations compare daily interruption starts per observed hour to daily
 mean outdoor temperature or humidity. Each requires five days with at least
 one observed hour, nonconstant values and a weather reading. Missing data
 or insufficient variation produces null. Correlation is exploratory.
+
+## Incident review
+
+The separate **incidents** list holds local marker presses. The **candidates**
+list flags times to review. An automatic candidate never adds a manual mark
+or establishes that a fan was running. Candidates always have low confidence.
+They may come from:
+
+- A transition away from space-heating mode, even if a normal thermostat
+  cycle is plausible. The elapsed time to mode recovery is included when known.
+- Two or more consecutive heating polls under 28 °C system flow with no
+  intervening gap. This is a provisional review threshold unrelated to any
+  verified fan-coil limit. No action follows from it.
+- Adjacent named heating and hot-water, idle, freeze or legionella history
+  signals within ten minutes when there is no poll within 105 seconds of the
+  later signal. The event has a single timestamp and no estimated duration.
+  Conflicting reports at one time become Unknown. These sparse signals never
+  add poll time, classify controller demand or fill missing operating periods.
+
+Each item has an inclusive ten-minute window on either side of the anchor.
+The window is clipped to available data. Actual system flow, return and tank
+samples are summarized with minima and maxima, the nearest sample at or
+before the anchor, and the next sample. Before and after carry timestamps.
+Only preceding flow values within 105 seconds qualify as recent. A later low
+reading is context only. A window may contain no measurements. Missing errors
+or optional weather data are not interpreted as zero.
+
+Error history includes positive error counts and independently reported
+alphanumeric codes, grouped by timestamp. A code is not an occurrence count.
+The start of an observed active error flag is also evidence. These records
+are temporal context, not a diagnosis. The event timestamp itself is not
+backdated from a later error.
+
+Hourly Barcelona model data is included only when timestamped at or before
+the anchor and less than one hour old. Temperature and dew point use °C,
+relative humidity %, precipitation mm and wind km/h. Daily outdoor and
+humidity statistics prefer the device reading at each poll and fall back to
+the matching city model when missing. City weather does not measure local
+coil conditions. The reported mode markers and both manual and automatic
+incident records are materialized separately. No estimates are written to
+the underlying poll or report tables.

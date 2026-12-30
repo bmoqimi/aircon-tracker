@@ -1,10 +1,11 @@
 """Read-only, poll-based heating event inference. No device controls."""
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, time
 from itertools import groupby
 import json
 import math
+import re
 import statistics
 from zoneinfo import ZoneInfo
 
@@ -12,6 +13,16 @@ from history import epoch
 
 TZ = ZoneInfo("Europe/Madrid")
 GAP = 105
+WINDOW = 600
+WEATHER_AGE = 3600
+LOW_FLOW = 28.0
+WEATHER = {
+    "weather_temperature": ("temperature", -90, 65),
+    "weather_humidity": ("humidity", 0, 100),
+    "weather_dew_point": ("dew_point", -100, 65),
+    "weather_precipitation": ("precipitation", 0, 1000),
+    "weather_wind": ("wind", 0, 500),
+}
 HEAT = "Space heating"
 DHW = "Hot water"
 PAUSE = "Heating interruption"
@@ -30,12 +41,23 @@ MODES = {
     "Cooling",
     "Standby",
 }
+MODE_REPORTS = {
+    "mode_hot_water": DHW,
+    "mode_space_heating": HEAT,
+    "mode_cooling": "Cooling",
+    "mode_idle": "Idle",
+    "mode_freeze_protection": "Freeze protection",
+    "mode_legionella": "Legionella",
+}
 TEMPS = ("tank", "target", "room", "outdoor", "flow", "return_water", "inlet")
 METRICS = {
     "flow_temperature": "flow",
     "return_temperature": "return_water",
     "room_temperature": "room",
     "tank_water_temperature": "tank",
+    "set_tank_water_temperature": "target",
+    "outdoor_temperature": "outdoor",
+    "room_target": "room_target",
 }
 
 
@@ -79,7 +101,7 @@ def _prepare(rows, points):
             last_stamp = stamp
         mode = raw.get("mode")
         row = dict(t=t, mode=mode if mode in MODES else "Unknown", stamped=stamp is not None)
-        for key in (*TEMPS, "humidity", "hz", "compressor"):
+        for key in (*TEMPS, "humidity", "hz", "compressor", "error", "error_code"):
             if key in raw:
                 row[key] = raw[key]
         if raw.get("defrost_confirmed") is True:
@@ -88,6 +110,7 @@ def _prepare(rows, points):
             pos = bisect_right(axis, t) - 1
             if pos >= 0 and t - axis[pos] <= 45 and not _num(row.get(key)):
                 row[key] = values[key][axis[pos]]
+                row.setdefault("from_report", set()).add(key)
                 counters["report_matches"] += 1
         clean.append(row)
     counters["usable"] = len(clean)
@@ -315,6 +338,219 @@ def _correlation(daily, key):
         return None
 
 
+def _axis(mapping):
+    times = sorted(mapping)
+    return times, [mapping[t] for t in times]
+
+
+def _near(axis, t):
+    times, items = axis
+    return items[bisect_left(times, t - WINDOW) : bisect_right(times, t + WINDOW)]
+
+
+class _Context:
+    """Time-index actual observations only. Never convert reports to a poll stream."""
+
+    def __init__(self, rows, points):
+        water = {k: {} for k in ("flow", "return_water", "tank")}
+        errors = {}
+        modes = {}
+        weather = {}
+
+        def error(t, code=None, count=None):
+            item = errors.setdefault(t, dict(t=t, codes=[], count=None))
+            if (
+                code
+                and re.fullmatch(r"[a-zA-Z0-9]{1,10}", str(code))
+                and str(code) not in item["codes"]
+            ):
+                item["codes"].append(str(code))
+            if count is not None:
+                item["count"] = count
+
+        for p in points:
+            metric, t, v = p.get("metric"), p.get("t"), p.get("value")
+            if not isinstance(metric, str) or not _num(t) or not _num(v):
+                continue
+            if METRICS.get(metric) in water and -60 <= v <= 110:
+                water[METRICS[metric]][t] = v
+            elif metric in WEATHER:
+                field, lo, hi = WEATHER[metric]
+                if lo <= v <= hi:
+                    weather.setdefault(t, {})[field] = v
+            elif metric == "error_event" and 0 < v <= 1e6 and int(v) == v:
+                error(t, count=int(v))
+            elif re.fullmatch(r"error_code_[a-zA-Z0-9]{1,10}", metric) and v == 1:
+                error(t, code=metric.removeprefix("error_code_"))
+            elif metric in MODE_REPORTS and v == 1:
+                modes.setdefault(t, set()).add(MODE_REPORTS[metric])
+        last_error = None
+        for row in rows:
+            t = row["t"]
+            for field in water:
+                if _num(row.get(field)) and field not in row.get("from_report", ()):
+                    water[field][t] = row[field]
+            if row.get("error") is True:
+                code = row.get("error_code")
+                if last_error is None or t - last_error[0] > GAP or code != last_error[1]:
+                    error(t, code=code)
+                last_error = (t, code)
+            else:
+                last_error = None
+        self.water = {k: _axis(v) for k, v in water.items()}
+        self.weather = _axis(weather)
+        self.errors = _axis(errors)
+        self.mode_reports = [
+            dict(t=t, kind="Mode report", mode=next(iter(v)) if len(v) == 1 else "Unknown")
+            for t, v in sorted(modes.items())
+        ]
+        self.mode_axis = ([m["t"] for m in self.mode_reports], self.mode_reports)
+
+    def weather_at(self, t):
+        times, items = self.weather
+        i = bisect_right(times, t) - 1
+        if i < 0 or t - times[i] >= WEATHER_AGE:
+            return {}
+        return {"t": times[i], **items[i]}
+
+    def enrich(self, record):
+        t = record["t"]
+        evidence = record["evidence"]
+        weather = self.weather_at(t)
+        errors = _near(self.errors, t)
+        modes = _near(self.mode_axis, t)
+        water = {}
+        for field, (times, values) in self.water.items():
+            left = bisect_left(times, t - WINDOW)
+            middle = bisect_right(times, t)
+            right = bisect_right(times, t + WINDOW)
+            if right == left:
+                continue
+            water[field] = dict(
+                before=values[middle - 1] if middle > left else None,
+                before_t=times[middle - 1] if middle > left else None,
+                after=values[middle] if middle < right else None,
+                after_t=times[middle] if middle < right else None,
+                min=min(values[left:right]),
+                max=max(values[left:right]),
+            )
+        record.update(
+            window=dict(start=t - WINDOW, end=t + WINDOW),
+            water=water,
+            weather=weather,
+            errors=errors,
+            mode_reports=modes,
+        )
+        if modes:
+            nearest = min(modes, key=lambda m: abs(m["t"] - t))
+            evidence.append(f"Mode history: {nearest['mode']} ({nearest['t'] - t:+d} s).")
+        if "flow" in water:
+            field = water["flow"]
+            evidence.append(f"System flow in ±10 min: {field['min']:g}–{field['max']:g} °C.")
+            if (
+                field["before"] is not None
+                and t - field["before_t"] <= GAP
+                and field["before"] < LOW_FLOW
+            ):
+                evidence.append(
+                    f"Recent flow {field['before']:g} °C below the provisional 28 °C review threshold."
+                )
+            elif field["min"] < LOW_FLOW:
+                evidence.append(
+                    "Low system flow nearby. Its timing does not establish flow at this instant."
+                )
+        else:
+            evidence.append("System flow unknown in ±10 min.")
+        if "tank" in water:
+            tank = water["tank"]
+            if tank["before"] is not None and tank["after"] is not None:
+                evidence.append(
+                    f"Nearest tank readings: {tank['before']:g} to {tank['after']:g} °C."
+                )
+        if errors:
+            codes = sorted({code for item in errors for code in item["codes"]})
+            evidence.append(
+                f"Error evidence at {len(errors)} timestamp(s) in ±10 min"
+                + (" · " + ", ".join(codes) if codes else " · code unknown")
+                + "."
+            )
+        if weather:
+            labels = {
+                "temperature": "°C",
+                "humidity": "% RH",
+                "dew_point": "°C dew point",
+                "precipitation": "mm",
+                "wind": "km/h",
+            }
+            evidence.append(
+                "Barcelona hourly model: "
+                + ", ".join(f"{weather[k]:g} {unit}" for k, unit in labels.items() if k in weather)
+                + "."
+            )
+
+
+def _candidates(rows, events, context):
+    """Automatic review candidates are kept separate from user-reported cold air."""
+    result = {}
+
+    def add(t, end, cause, evidence, recovery=None):
+        record = dict(
+            t=t,
+            end=end,
+            kind="Interruption candidate",
+            cause=cause,
+            confidence="low",
+            source="automatic",
+            cold_air_observed=False,
+            evidence=[evidence, "Cold air unverified."],
+            recovery_s=recovery,
+        )
+        context.enrich(record)
+        result[t] = record
+
+    for e in events:
+        if e["kind"] == PAUSE:
+            add(e["start"], e["end"], e["during_start"]["mode"], e["evidence"][0], e["recovery_s"])
+
+    previous = None
+    started = None
+    for r in rows:
+        # Distinct low readings while heating, without interpreting a dipped flow as defrost.
+        low = r["mode"] == HEAT and _num(r.get("flow")) and r["flow"] < LOW_FLOW
+        if not low or previous is None or r["t"] - previous["t"] > GAP:
+            started = None
+        elif started is None:
+            started = previous["t"]
+            add(
+                started,
+                r["t"],
+                "Low system flow",
+                "Two heating polls with system flow below 28 °C.",
+            )
+        else:
+            result[started]["end"] = r["t"]
+        previous = r if low else None
+
+    times = [r["t"] for r in rows]
+    for a, b in zip(context.mode_reports, context.mode_reports[1:]):
+        if a["mode"] != HEAT or b["mode"] not in (DHW, "Idle", "Legionella", "Freeze protection"):
+            continue
+        if b["t"] - a["t"] > WINDOW:
+            continue
+        # A nearby real poll takes precedence over a historical mode signal.
+        if bisect_left(times, b["t"] - GAP) < bisect_right(times, b["t"] + GAP):
+            continue
+        add(
+            b["t"],
+            b["t"],
+            b["mode"],
+            "Two report timestamps within 10 min show heating then "
+            + b["mode"]
+            + ". No continuous duration is inferred.",
+        )
+    return [result[t] for t in sorted(result)]
+
+
 def _incidents(rows, events, marks):
     ts = [r["t"] for r in rows]
     result = []
@@ -369,7 +605,18 @@ def analyze(rows, points, marks):
             events.extend(_detect(rows[start:i]))
             start = i
     events.sort(key=lambda e: e["start"])
+    context = _Context(rows, points)
     incidents = _incidents(rows, events, marks)
+    for incident in incidents:
+        incident.update(source="manual", cold_air_observed=True)
+        context.enrich(incident)
+    candidates = _candidates(rows, events, context)
+    for row in rows:
+        local = context.weather_at(row["t"])
+        if not _num(row.get("humidity")) and "humidity" in local:
+            row["humidity"] = local["humidity"]
+        if not _num(row.get("outdoor")) and "temperature" in local:
+            row["outdoor"] = local["temperature"]
     daily = _calendar(rows, events)
     stats = {
         k: sum(d[k] for d in daily)
@@ -390,6 +637,8 @@ def analyze(rows, points, marks):
     ]
     span = stats["compressor_coverage_s"]
     stats.update(
+        candidate_count=len(candidates),
+        mode_report_count=len(context.mode_reports),
         average_interruption_s=_mean(durations),
         max_interruption_s=max(durations, default=None),
         possible_defrost_count=sum(e["kind"] == POSSIBLE for e in events),
@@ -462,6 +711,10 @@ def analyze(rows, points, marks):
             f"{stats['dhw_restart_under_60min']} of {len(gaps)} consecutive DHW restarts "
             "were less than 60 minutes after a prior period. Check scheduling and overrides."
         )
+    if candidates:
+        insights.append(
+            f"{len(candidates)} automatic review candidate(s). These are not verified draughts."
+        )
     if not incidents:
         insights.append(
             "No cold-air markers in this range. Mark a draught to compare it with heating mode."
@@ -473,7 +726,7 @@ def analyze(rows, points, marks):
             insights.append(
                 "Compare hot-water schedules and tank recovery with marked times before considering changes."
             )
-    if not any(_num(r.get("flow")) for r in rows) and not any(_num(r.get("inlet")) for r in rows):
+    if not context.water["flow"][0] and not any(_num(r.get("inlet")) for r in rows):
         insights.append(
             "System flow is missing. Inlet temperature and heat recovery remain unverified."
         )
@@ -493,6 +746,8 @@ def analyze(rows, points, marks):
     return dict(
         events=events,
         incidents=incidents,
+        candidates=candidates,
+        mode_reports=context.mode_reports,
         stats=stats,
         daily=daily,
         insights=insights,
@@ -507,7 +762,7 @@ def persist(db, src, rows, points, marks):
         db.execute("""CREATE TABLE IF NOT EXISTS derived_events (
             src TEXT, start INTEGER, kind TEXT, payload TEXT NOT NULL, PRIMARY KEY(src,start,kind))""")
         db.execute("DELETE FROM derived_events WHERE src=?", (src,))
-        for key in ("events", "incidents"):
+        for key in ("events", "incidents", "candidates", "mode_reports"):
             db.executemany(
                 "INSERT INTO derived_events VALUES(?,?,?,?)",
                 (

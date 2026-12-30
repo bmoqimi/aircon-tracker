@@ -149,6 +149,103 @@ class Evidence(unittest.TestCase):
         self.assertIsNone(a["stats"]["humidity_correlation"])
         json.dumps(a, allow_nan=False)
 
+    def test_marker_evidence_bounds_and_error_dedup(self):
+        points = [
+            dict(metric=k, t=BASE + t, value=v)
+            for k, t, v in [
+                ("flow_temperature", -601, 10),
+                ("flow_temperature", -60, 31),
+                ("flow_temperature", 60, 24),
+                ("flow_temperature", 601, 75),
+                ("return_temperature", 5, 26),
+                ("weather_temperature", -3599, 9),
+                ("weather_humidity", -3599, 88),
+                ("weather_precipitation", -3599, 0.3),
+                ("weather_wind", -3599, 11),
+                ("weather_dew_point", -3599, 6.1),
+                ("weather_temperature", 1, 14),
+                ("error_event", -600, 2),
+                ("error_code_E4", -600, 1),
+                ("error_code_E4", -600, 1),
+                ("error_code_B3", 600, 1),
+                ("error_code_unsafe/value", 500, 1),
+                ("error_event", 601, 1),
+            ]
+        ]
+        a = analyze([row(0)], points, [BASE])
+        i = a["incidents"][0]
+        self.assertEqual(i["weather"]["temperature"], 9)
+        self.assertEqual(i["weather"]["wind"], 11)
+        self.assertEqual(i["weather"]["humidity"], 88)
+        self.assertEqual(
+            i["errors"],
+            [
+                dict(t=BASE - 600, count=2, codes=["E4"]),
+                dict(t=BASE + 600, count=None, codes=["B3"]),
+            ],
+        )
+        self.assertEqual(i["water"]["flow"]["min"], 24)
+        self.assertEqual(i["water"]["flow"]["max"], 31)
+        self.assertEqual(i["water"]["flow"]["before"], 31)
+        self.assertEqual(i["water"]["flow"]["after"], 24)
+        self.assertEqual(i["cause"], "Unknown")
+        self.assertEqual(a["daily"][0]["humidity"], 88)
+        self.assertEqual(a["daily"][0]["outdoor"], 9)
+        self.assertEqual(a["candidates"], [])
+        json.dumps(a, allow_nan=False)
+
+    def test_interruptions_are_not_claimed_as_cold_air(self):
+        rows = [row(0), row(1, DHW, flow=25), row(2, DHW), row(3)]
+        candidate = analyze(rows, [dict(t=BASE - 3600, metric="weather_temperature", value=6)], [])
+        self.assertEqual(candidate["stats"]["candidate_count"], 1)
+        self.assertEqual(candidate["incidents"], [])
+        c = candidate["candidates"][0]
+        self.assertEqual(c["weather"], {})
+        self.assertFalse(c["cold_air_observed"])
+        self.assertEqual(c["cause"], DHW)
+        self.assertEqual(c["recovery_s"], 120)
+        self.assertTrue(any("28 °C" in e for e in c["evidence"]))
+
+    def test_contiguous_low_flow_only(self):
+        a = analyze(
+            [
+                row(0, flow=27),
+                row(1, flow=25),
+                row(2, flow=24),
+                row(3, flow=31),
+                row(4, flow=26),
+                row(9, flow=24),
+                row(10, "Cooling", flow=14),
+            ],
+            [],
+            [],
+        )
+        self.assertEqual(len(a["candidates"]), 1)
+        self.assertEqual(a["candidates"][0]["end"], BASE + 120)
+        self.assertEqual(a["stats"]["interruption_count"], 0)
+        self.assertEqual(a["incidents"], [])
+
+    def test_sparse_mode_history_never_generates_polls(self):
+        points = [
+            dict(metric="mode_" + mode, t=BASE + t, value=1)
+            for mode, t in [
+                ("space_heating", 0),
+                ("hot_water", 60),
+                ("space_heating", 120),
+                ("cooling", 180),
+                ("space_heating", 240),
+                ("idle", 900),
+            ]
+        ]
+        a = analyze([], points, [BASE + 90])
+        self.assertEqual(a["coverage"]["polls"], 0)
+        self.assertEqual(a["stats"]["observed_s"], 0)
+        self.assertEqual(len(a["mode_reports"]), 6)
+        self.assertEqual(len(a["candidates"]), 1)
+        self.assertEqual(a["incidents"][0]["cause"], "Unknown")
+        self.assertEqual(a["incidents"][0]["mode_reports"][1]["mode"], DHW)
+        self.assertEqual(analyze([row(1)], points, [])["candidates"], [])
+
     def test_persistence_isolated_and_idempotent(self):
         db = sqlite3.connect(":memory:")
         try:

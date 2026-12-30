@@ -130,7 +130,12 @@ def create(history,bridge=False,lan=None,restore=True):
             return web.Response(text=buf.getvalue(),content_type="text/csv",headers={"Content-Disposition":"attachment; filename=ecodan.csv"})
         extra={}
         if req.query.get("analysis")=="1":
-            extra["analysis"]=await asyncio.to_thread(events.analyze,rows,points,marks)
+            context=[]
+            if "src" in state:
+                context=[dict(r) for r in history.db.execute(
+                    "SELECT metric,t,value FROM reports WHERE src=? AND coalesce(t,received) BETWEEN ? AND ? AND metric GLOB 'weather_*' AND t IS NOT NULL",
+                    (state["src"],start-3600,start-1))]
+            extra["analysis"]=await asyncio.to_thread(events.analyze,rows,context+points,marks)
             if restore and req.host==HOST and name in SERVICES and "src" in state:
                 try:
                     snap=await asyncio.to_thread(thermostat.latest)

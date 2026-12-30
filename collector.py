@@ -5,6 +5,7 @@ from aiohttp import ClientSession,ClientTimeout
 from aiomelcloudhome import MELCloudHome
 import pymelcloud
 import monitor
+import backfill, errorlog, weather
 from telemetry import refresh, http_status, diagnostic, source_key, zone2_capability
 
 
@@ -107,12 +108,35 @@ async def telemetry(client,key,history,source,state,first):
             if http_status(exc) in (401,403,429): break
         await asyncio.sleep(2)
 
+async def supplement(client,key,history,source,state,live=False,first=False):
+    """Serialize report calls. Context polling continues independently."""
+    reports = state.setdefault("reports",{})
+    try:
+        if live:
+            await telemetry(client,key,history,source,state,first)
+        if await errorlog.refresh(client,key,history,source,state):
+            await asyncio.sleep(2)
+        await backfill.step(client,key,history,source,state)
+    except Exception as exc:
+        reports["history"] = diagnostic(exc)
+
+
+async def city_weather(history,source,state):
+    while True:
+        try:
+            result = await weather.refresh(history,source)
+            state["reports"]["weather"] = result["status"]
+        except Exception:
+            state["reports"]["weather"] = "Weather unavailable"
+        await asyncio.sleep(3600)
+
+
 async def collect(service,account,history,state,success):
     delay=60
     renewal=False
     last_report=0
     while True:
-        task=None
+        task=weather_task=None
         try:
             async with ClientSession(timeout=ClientTimeout(total=40)) as session:
                 if service=="Home":
@@ -153,9 +177,14 @@ async def collect(service,account,history,state,success):
                     delay=60
                     renewal=False
                     state["_zone2"]=row.get("has_zone2")
-                    if service=="Home" and (not last_report or time.monotonic()-last_report>=300) and (not task or task.done()):
-                        task=asyncio.create_task(telemetry(client,key,history,src,state,not last_report))
-                        last_report=time.monotonic()
+                    if service=="Home":
+                        if weather_task is None:
+                            weather_task=asyncio.create_task(city_weather(history,src,state))
+                        if task is None or task.done():
+                            live=not last_report or time.monotonic()-last_report>=300
+                            task=asyncio.create_task(supplement(client,key,history,src,state,live,not last_report))
+                            if live:
+                                last_report=time.monotonic()
                     await asyncio.sleep(60)
         except Exception as exc:
             code=http_status(exc)
@@ -166,9 +195,10 @@ async def collect(service,account,history,state,success):
                 return
             renewal=auth
             state["status"]=f"{diagnostic(exc)} · retry in {delay}s"
-            await asyncio.sleep(delay)
-            delay=min(delay*2,1800)
         finally:
-            if task:
-                task.cancel()
-                await asyncio.gather(task,return_exceptions=True)
+            for worker in (task,weather_task):
+                if worker:
+                    worker.cancel()
+                    await asyncio.gather(worker,return_exceptions=True)
+        await asyncio.sleep(delay)
+        delay=min(delay*2,1800)

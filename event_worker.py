@@ -6,11 +6,11 @@ from pathlib import Path
 import sqlite3
 import time
 
-from events import GAP, HEAT, analyze
+from events import GAP, HEAT, WEATHER_AGE, WINDOW, analyze
 from history import ROOT
 
 DB = ROOT / "tracker.sqlite"
-VERSION = 1  # Increase on a change to classification or raw signal semantics.
+VERSION = 2  # Increase on a change to classification or raw signal semantics.
 TABLES = ("polls", "marks", "reports")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS derived_events (
@@ -72,7 +72,7 @@ def _checkpoint(db, src, dirty):
 
 def _read(db, src, cut):
     # Include context before the write boundary for the first transition and stamp checks.
-    since = cut - 5 * GAP if cut is not None else -(2**62)
+    since = cut - WINDOW - 5 * GAP if cut is not None else -(2**62)
     rows = [
         json.loads(r[0])
         for r in db.execute(
@@ -82,7 +82,7 @@ def _read(db, src, cut):
     points = [
         dict(metric=k, t=t, value=v)
         for k, t, v in db.execute(
-            "SELECT metric,t,value FROM reports WHERE src=? AND t>=?", (src, since - 45)
+            "SELECT metric,t,value FROM reports WHERE src=? AND t>=?", (src, since - WEATHER_AGE)
         )
     ]
     marks = [r[0] for r in db.execute("SELECT t FROM marks WHERE src=? AND t>=?", (src, since))]
@@ -106,13 +106,14 @@ def _refresh_source(db, src, force):
                 new[table] = list(sig)
         if old and new == old:
             return False
-        cut = _checkpoint(db, src, _dirty_time(db, src, old, new))
+        dirty = _dirty_time(db, src, old, new)
+        cut = _checkpoint(db, src, dirty - WINDOW if dirty is not None else None)
         inputs = _read(db, src, cut)
     finally:
         db.rollback()
     result = analyze(*inputs)
     changes = []
-    for group in ("events", "incidents"):
+    for group in ("events", "incidents", "candidates", "mode_reports"):
         for record in result[group]:
             t = record.get("start", record.get("t"))
             if cut is None or t >= cut:

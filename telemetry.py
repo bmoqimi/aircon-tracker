@@ -15,7 +15,16 @@ UTC = timezone.utc
 LOCAL = ZoneInfo("Europe/Madrid")
 WATER = "internaltemperatures"
 ENERGY = "combined-energy"
-WATER_IDS = {"flow_temperature", "return_temperature", "tank_water_temperature"}
+COMFORT = "comfort-graph"
+COMFORT_IDS = {
+    "room_temperature_zone1": "room_temperature",
+    "set_temperature_zone1": "room_target",
+    "outdoor_temperature": "outdoor_temperature",
+    "outside_temperature": "outdoor_temperature",
+    "room_temperature_zone2": "room_temperature_zone2",
+    "set_temperature_zone2": "room_target_zone2",
+}
+WATER_IDS = {"flow_temperature", "return_temperature", "tank_water_temperature", "set_tank_water_temperature"}
 ENERGY_IDS = {"interval_energy_consumed": "energy_consumed", "interval_energy_produced": "energy_produced"}
 ZONE_IDS = {f"{kind}_temperature_zone{zone}" for kind in ("flow", "return") for zone in (1, 2)}
 
@@ -68,7 +77,7 @@ def _keys(obj):
 
 def parse_report(payload, kind, start, end, *, zone2=False):
     """Parse only known ATW chart identifiers, normalize offsets, drop synthetic endpoints."""
-    if kind not in (WATER, ENERGY):
+    if kind not in (WATER, ENERGY, COMFORT):
         raise ValueError("Unknown report")
     if not payload:
         return {}
@@ -91,7 +100,11 @@ def parse_report(payload, kind, start, end, *, zone2=False):
                 metric = ENERGY_IDS.get(metric)
                 if metric is None:
                     continue
-            elif metric not in WATER_IDS and not (zone2 and metric in ZONE_IDS):
+            elif kind == COMFORT:
+                metric = COMFORT_IDS.get(metric)
+                if metric is None or (not zone2 and metric.endswith("_zone2")):
+                    continue
+            elif metric not in WATER_IDS and not (metric in ZONE_IDS and (zone2 or metric.endswith("_zone1"))):
                 continue
             seen = True
             series = output.setdefault(metric, {})
@@ -109,13 +122,18 @@ def parse_report(payload, kind, start, end, *, zone2=False):
                     continue
                 if not math.isfinite(value):
                     continue
-                if kind == WATER and not -60 <= value <= 110:
+                if kind != ENERGY and not -60 <= value <= 110:
                     continue
                 if kind == ENERGY and value < 0:
                     continue
                 series[stamp.isoformat()] = value
     if not seen:
         raise ValueError("No matching dataset IDs")
+    # The single-zone report has been observed to carry a constant, spurious
+    # 25 C for the zone suffix. Keep any non-placeholder Zone 1 series distinct.
+    if kind == WATER and not zone2:
+        output = {k:v for k,v in output.items()
+                  if not k.endswith("_zone1") or any(value != 25 for value in v.values())}
     return {metric: [{"time": t, "value": v} for t, v in sorted(series.items())]
             for metric, series in output.items()}
 
@@ -125,10 +143,10 @@ def _utc(dt):
 
 
 async def read_report(client, key, kind, start, end, *, zone2=False, now=None):
-    """Only these two GET paths are used. The pinned client handles auth itself."""
-    if kind not in (WATER, ENERGY):
+    """Only the allowlisted report paths are used. The pinned client handles auth itself."""
+    if kind not in (WATER, ENERGY, COMFORT):
         raise ValueError("Unknown report")
-    params = {"unitId": key, "period": "Hourly" if kind == WATER else "Daily",
+    params = {"unitId": key, "period": "Daily" if kind == ENERGY else "Hourly",
               "from": _utc(start), "to": _utc(end)}
     async with asyncio.timeout(35):
         payload = await client._request("/report/v1/" + kind, method="GET", params=params)
@@ -147,6 +165,27 @@ def windows(now, previous=False):
     return [(WATER, start, water_end), (ENERGY, start, end)]
 
 
+def sync_pause(history, source, state):
+    """Share per-source auth/rate limits across processes using wall-clock deadlines."""
+    db = history.db
+    due = state.setdefault("_report_due", {})
+    now, mono = time.time(), time.monotonic()
+    deadline = due.get("all", 0)
+    with db:
+        db.execute("""CREATE TABLE IF NOT EXISTS report_pauses(
+            src TEXT PRIMARY KEY, expires REAL NOT NULL)""")
+        if deadline > mono and deadline > state.get("_synced_pause",0):
+            db.execute("""INSERT INTO report_pauses VALUES(?,?)
+                ON CONFLICT(src) DO UPDATE SET expires=max(expires,excluded.expires)""",
+                       (source, now + deadline - mono))
+        row = db.execute("SELECT expires FROM report_pauses WHERE src=?", (source,)).fetchone()
+    if row and row[0] > now:
+        deadline = max(deadline, mono + row[0] - now)
+        due["all"] = deadline
+    state["_synced_pause"] = deadline
+    return max(0, math.ceil(deadline - mono))
+
+
 async def refresh(client, key, history, source, state, first):
     """Independent retry policy per series group. No retry loop on an invalid measure."""
     now = datetime.now(UTC)
@@ -154,8 +193,10 @@ async def refresh(client, key, history, source, state, first):
     report = state.setdefault("reports", {})
     due = state.setdefault("_report_due", {})
     errors = state.setdefault("_report_errors", {})
-    if clock < due.get("all", 0):
+    if sync_pause(history, source, state):
+        report["history"] = "Reports paused after authentication or rate limit"
         return
+    report.pop("history",None)
     today = now.astimezone(LOCAL).date()
     jobs = [(kind, start, end, False) for kind, start, end in windows(now)]
     previous_done = state.setdefault("_report_previous", {})
@@ -181,7 +222,8 @@ async def refresh(client, key, history, source, state, first):
             delay = 21600 if code in (400, 404, 405, 422) else min(10800, 300 * 2 ** (errors[label]-1))
             if code in (401, 403, 429) or isinstance(exc, MelCloudHomeAuthenticationError):
                 delay = max(delay, 1800)
-                due["all"] = clock + delay
+                due["all"] = time.monotonic() + delay
+                sync_pause(history, source, state)
             due[kind] = clock + delay
             report[label] = f"{diagnostic(exc)} · retry in at least {delay//60} min"
             if due.get("all", 0) > clock:

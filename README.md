@@ -22,6 +22,10 @@ Select the correct feed and click **Cold air now** locally when the symptom begi
 
 The top row shows the latest poll and its age. The chart, operating periods and CSV follow the selected time range. Use Madrid as the PC time zone for custom date boundaries. A gap over 105 seconds splits periods. Spans are elapsed poll times, not verified controller run times. Home interval energy is labelled in kWh and may be estimated. A blank chart means no usable series. Raw DefrostMode numbers are not classified as defrost.
 
+## Historical data
+
+The Home collector requests [Mitsubishi reports and fault history](BACKFILL.md) and stores [hourly Barcelona weather](WEATHER.md). Automatic review candidates appear separately from **Cold air now** markers. See [the evidence model](EVENT_MODEL.md) for time windows and confidence limits. Report availability and date coverage depend on the account and equipment.
+
 ## Installation options
 
 Local only by default. To share read-only measurements and CSV on a trusted private network, set ECODAN_LAN to the PC's own private IPv4 address before launching Home.cmd. Open the corresponding IP on port 18793. Sign-in and incident marking remain local. Anyone with network access can read the exposed history over unencrypted HTTP. Do not forward the port.

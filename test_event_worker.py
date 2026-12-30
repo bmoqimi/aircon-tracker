@@ -35,7 +35,7 @@ class EventWorker(unittest.TestCase):
         a = analyze(*self.hist.read(src, self.t - 86400, self.t + 86400))
         actual = self.stored(src)
         expected = sorted(
-            a["events"] + a["incidents"],
+            a["events"] + a["incidents"] + a["candidates"] + a["mode_reports"],
             key=lambda e: (e.get("t", e.get("start")), e.get("kind", "Cold air")),
         )
         self.assertEqual(actual, expected)
@@ -85,6 +85,25 @@ class EventWorker(unittest.TestCase):
         self.hist.add("A", rows[34:])
         refresh(self.path)
         self.compare()
+
+    def test_late_context_revises_preceding_interruption(self):
+        rows = self.rows([HEAT, DHW, HEAT, HEAT, "Idle"] * 12)
+        self.hist.add("A", rows)
+        t = self.t + 60 * 48
+        self.hist.mark("A", t)
+
+        def stamp(epoch):
+            return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+
+        self.hist.series("A", "error_code_E4", [dict(time=stamp(self.t), value=1)])
+        self.hist.series("A", "weather_humidity", [dict(time=stamp(self.t), value=77)])
+        refresh(self.path)
+        self.hist.series("A", "error_code_C3", [dict(time=stamp(t + 530), value=1)])
+        refresh(self.path)
+        self.compare()
+        mark = next(r for r in self.stored() if r.get("source") == "manual")
+        self.assertEqual(mark["errors"][0]["codes"], ["C3"])
+        self.assertEqual(mark["weather"]["humidity"], 77)
 
     def test_no_database_created_if_not_installed(self):
         unknown = self.path.with_name("absent.sqlite")
