@@ -16,10 +16,12 @@ def epoch(s):
 class History:
     def __init__(self,path=ROOT/"tracker.sqlite"):
         if path!=":memory:": Path(path).parent.mkdir(exist_ok=True,parents=True)
-        self.db=sqlite3.connect(path)
+        # Multiple independent readers and collectors share the same WAL.
+        self.db=sqlite3.connect(path,timeout=10)
         self.db.row_factory=sqlite3.Row
         self.db.executescript("""
         PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS polls(src TEXT,t INTEGER,observed INTEGER,payload TEXT,PRIMARY KEY(src,t));
         CREATE TABLE IF NOT EXISTS reports(src TEXT,metric TEXT,stamp TEXT,t INTEGER,value REAL,received INTEGER,PRIMARY KEY(src,metric,stamp));
         CREATE INDEX IF NOT EXISTS report_range ON reports(src,coalesce(t,received));

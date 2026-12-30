@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import socket
 import subprocess
-import sys
 import time
 from urllib.request import build_opener, ProxyHandler
 
@@ -99,6 +98,24 @@ def ensure(host,port,script,*args):
     return health(port,data,int(time.time())),data
 
 
+def archive_health(data):
+    """Keep the original authenticated tracker current while it runs."""
+    import event_worker, weather, asyncio
+    from history import History
+    from contextlib import closing
+    h=History()
+    with closing(h.db):
+        src=weather.match_source(h,data)
+        if "analysis" not in data:
+            asyncio.run(weather.refresh(h,src))
+        latest=dict(h.db.execute("SELECT metric,max(t) FROM reports WHERE src=? AND metric LIKE 'weather_%' GROUP BY metric",(src,)))
+        start=int(time.time())//3600*3600
+        current=all(latest.get(name,0)>=start for name,*_ in weather.FIELDS.values())
+    if "analysis" not in data:
+        event_worker.refresh()
+    return "current" if current else "delayed"
+
+
 def check():
     results={}
     for name,port,script in (("dashboard",18793,"tracker.py"),("xiaomi",18794,"xiaomi_gateway.py"),
@@ -112,21 +129,21 @@ def check():
             results[name]=status
             if name=="lan":
                 results["url"]=f"http://{host}:18793/"
-            if name=="dashboard" and status=="healthy" and "analysis" not in data:
-                # A pre-upgrade tracker needs separate weather and event updates.
-                import event_worker,weather,asyncio
-                from history import History
-                from contextlib import closing
-                h=History()
-                with closing(h.db):
-                    src=weather.match_source(h,data)
-                    results["weather"]=asyncio.run(weather.refresh(h,src))["status"]
-                event_worker.refresh()
+            if name=="dashboard" and status=="healthy":
+                try:
+                    results["weather"]=archive_health(data)
+                except Exception as exc:
+                    results["archive_error"]=type(exc).__name__
         except Exception as exc:
             results[name+"_error"]=type(exc).__name__
+    try:
+        import db_maintenance
+        results["storage"]=db_maintenance.maintain()
+    except Exception as exc:
+        results["storage"]={"status":"degraded","error":type(exc).__name__}
     results["checked"]=datetime.now().astimezone().isoformat(timespec="seconds")
     LOG.info("%s",json.dumps(results))
-    tmp=DATA/"health.tmp"
+    tmp=DATA/f"health-{os.getpid()}.tmp"
     tmp.write_text(json.dumps(results,indent=2),"utf8")
     tmp.replace(DATA/"health.json")
     return results
@@ -147,14 +164,17 @@ def main():
         except OSError:
             return
         while True:
-            start=time.monotonic()
+            start=time.time()
             try:
                 check()
             except Exception as exc:
                 LOG.error("Check failed: %s",type(exc).__name__)
             if not args.watch:
                 break
-            time.sleep(max(1,INTERVAL-(time.monotonic()-start)))
+            # Align to the clock so the legacy weather refresh runs on each hour.
+            due=(int(start)//INTERVAL+1)*INTERVAL
+            while 0 < (remaining:=due-time.time()) <= INTERVAL:
+                time.sleep(min(remaining,30))
 
 
 if __name__=="__main__":

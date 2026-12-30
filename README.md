@@ -8,7 +8,22 @@ After preparing the virtual environment, double-click **InstallBackground.cmd** 
 
 The background launcher enables a read-only HTTP dashboard on the PC's single private IPv4 address on port 18793 for peers in its /24. Only use this on a trusted network. Another device on that subnet can view readings and export history without a password. With multiple private interfaces, set ECODAN_LAN to the desired local IPv4 before launch. The monitor never changes Windows Firewall. Local loopback remains available for setup and marking.
 
-See private-data/health.json for the latest results and private-data/background.log for rotating logs. Missing web processes restart on the next check. Stale data, blocked ports and expired logins are reported without killing active sessions. MELCloud can restore its saved Windows login. The [Xiaomi](http://127.0.0.1:18794/) and [Smart Life](http://127.0.0.1:18797/) readers need their optional dependencies and a new approval after a restart. To disable automatic start, stop and delete the named task in Task Scheduler or remove the matching shortcut from shell:startup, then sign out.
+See private-data/health.json for the latest results and private-data/background.log for rotating logs. Missing web processes restart on the next check. Stale data, blocked ports and expired logins are reported without killing active sessions. MELCloud can restore its saved Windows login. The [Xiaomi](http://127.0.0.1:18794/) and [Smart Life](http://127.0.0.1:18797/) readers need their optional dependencies. Select **Remember this connection** during account approval to restore them after a restart. Disconnect removes that reader's local session. An expired or revoked session needs fresh approval. To disable automatic start, stop and delete the named task in Task Scheduler or remove the matching shortcut from shell:startup, then sign out.
+
+## Local database and recovery
+
+The main SQLite database in **private-data/tracker.sqlite** stores Mitsubishi polls, reports, events, incident markers, Barcelona weather, Xiaomi samples and any verified Smart Life readings. Each source retains its own timestamps. An offline reader cannot supply measurements. Missing samples stay missing. The default rolling history is 400 days. Earlier observation and optional local thermostat databases are also checked when present.
+
+Background checks run at launch and at the hour and half-hour. Each performs a SQLite quick check and creates one daily backup per database under **private-data/backups**. New snapshots include committed WAL changes and pass a full integrity check before publication. The 14 most recent daily snapshots are retained on the same disk. For protection against disk loss, copy completed snapshots to another drive. Never copy a live database by itself or overwrite a running database. To recover, stop the services, preserve the current database and its WAL and SHM sidecars together, and restore an intact snapshot to a clean database location before relaunching.
+
+Run the following inside the project to verify storage and create today's snapshots if missing.
+
+~~~powershell
+.\.venv\Scripts\python.exe db_maintenance.py
+Get-Content .\private-data\health.json
+~~~
+
+Windows protects opt-in reader sessions for the current Windows user. They stay under private-data/sessions, separate from measurements, database backups and source control.
 
 ## Manual start
 

@@ -6,6 +6,7 @@
 <p>Read temperature and humidity from two Bluetooth sensors through Xiaomi Home. This uses the community mijiaAPI client. Xiaomi sign-in may grant wider account access than these readings. The tracker only requests device discovery and sensor history.</p>
 <section><p>Open <b>Xiaomi Home</b> on your phone and sign in to the account that shows both sensors. Use the app’s <b>Scan</b> option. Avoid the phone camera and browser.</p><div id=signin><label>Account region <select id=region><option value=de>Europe</option><option value=cn>Mainland China</option></select></label>
 <label><input id=autoPair type=checkbox> Start recording automatically if exactly one sensor named ceiling and one named floor are found. Keeps the saved placement status for the same pair.</label>
+<label><input id=remember type=checkbox style="width:auto"> Remember this connection and selected devices on this PC. Windows protects the saved session for your user account.</label>
 <button id=login>Show Xiaomi sign-in QR</button></div>
 <p id=status role=status>Checking local connection…</p>
 <img id=qr hidden alt="Scan this QR with Xiaomi Home">
@@ -16,13 +17,15 @@
 <label><input id=placement type=checkbox> Both sensors are now in their intended positions. Start comparing from this time.</label>
 <button id=start>Collect readings</button></div>
 <div id=placed hidden><button id=confirm>Confirm placement from now</button> <button id=stop>Pause comparison</button></div><div id=progress></div><p id=error role=alert></p>
+<p id=storage></p>
 <button id=disconnect hidden>Disconnect</button></section>
-<p><small>The session stays in the local helper’s memory. Closing this page keeps collection running. Disconnecting stops it. Measurements stay in your private tracker database. Never share the sign-in QR.</small></p>
+<p><small>Without Remember, closing the reader requires a fresh login. Closing this tab leaves collection running. Disconnect removes the local session. Device measurements stay in the archive. Revoke sharing separately in the app if needed.</small></p>
 <script>
 const $=id=>document.getElementById(id)
 let prior=''
 async function update(){
  const s=await (await fetch('/status')).json()
+ $('storage').textContent=s.storage||''
  $('status').textContent=s.message
  $('signin').hidden=s.busy||s.signed_in
  $('discover').hidden=!s.signed_in||s.busy||s.paired
@@ -61,7 +64,7 @@ async function post(path,values={}){
 }
 $('confirm').onclick=()=>post('placement',{placement:'yes'})
 $('stop').onclick=()=>post('placement',{placement:'no'})
-$('login').onclick=()=>post('login',{region:$('region').value,auto_pair:$('autoPair').checked?'yes':'no'})
+$('login').onclick=()=>post('login',{remember:$('remember').checked?'yes':'no',region:$('region').value,auto_pair:$('autoPair').checked?'yes':'no'})
 $('discover').onclick=()=>post('discover')
 $('disconnect').onclick=()=>post('disconnect')
 $('start').onclick=()=>{if(!$('ceiling').value||!$('floor').value)return $('error').textContent='Choose both sensors.';post('pair',{ceiling:$('ceiling').value,floor:$('floor').value,placement:$('placement').checked?'yes':'no'})}

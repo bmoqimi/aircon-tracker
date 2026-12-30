@@ -1,4 +1,7 @@
 import unittest
+import json
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 from aiohttp.test_utils import TestClient,TestServer
 import background as b
@@ -6,6 +9,19 @@ import lan_view
 
 
 class Checks(unittest.IsolatedAsyncioTestCase):
+    def test_check_persists_backup_status(self):
+        from tracker import monitor_info
+        storage={"status":"ok","databases":{"tracker":{"backup_date":"2026-12-30"}}}
+        with tempfile.TemporaryDirectory() as folder,patch.object(b,"DATA",Path(folder)), \
+                patch.object(b,"ensure",return_value=("healthy",{})),patch.object(b,"lan_address",return_value="192.168.1.11"), \
+                patch.object(b,"archive_health",side_effect=TimeoutError()),patch("db_maintenance.maintain",return_value=storage):
+            self.assertIsNone(monitor_info(Path(folder)))
+            b.check()
+            report=json.loads((Path(folder)/"health.json").read_text())
+            self.assertEqual(report["archive_error"],"TimeoutError")
+            self.assertEqual(monitor_info(Path(folder))["backup"],"2026-12-30")
+            self.assertEqual(report["lan"],"healthy")
+
     def test_recover(self):
         data={"active":True,"source":"Home","rows":[{"t":100}],"status":"Cloud read OK"}
         with patch.object(b,"probe",side_effect=[ConnectionRefusedError(),data,data]), \

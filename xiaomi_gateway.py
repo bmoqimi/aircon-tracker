@@ -16,6 +16,7 @@ from urllib.request import build_opener, ProxyHandler
 
 from aiohttp import web
 import bedroom
+from reader_session import SessionFile, remember, forget
 from history import DAYS, History, ROOT
 from weather import match_source, _LocalOnly
 
@@ -149,6 +150,62 @@ def qr_finish(client,request):
     return None
 
 
+def save_connection(state):
+    if not state.get("remember"):
+        return
+    auth=state["client"].auth_data
+    # Keep only the device-service session. No account-wide or QR credentials.
+    fields=("userId","cUserId","serviceToken","ssecurity","ua","deviceId","expireTime")
+    remember(state,dict(region=state["region"],auth={k:auth[k] for k in fields if k in auth},
+                        devices=state.get("saved_pair"),source=state.get("source")))
+
+
+async def restore_pair(state,devices,source):
+    if (set(devices)!=set(bedroom.POSITIONS) or len(set(devices.values()))!=2
+            or not all(isinstance(d,str) and d.startswith("blt.") for d in devices.values())):
+        state["message"]="Invalid saved sensor assignment. Disconnect and sign in again."
+        return
+    while True:
+        try:
+            current=await asyncio.to_thread(active_check)
+            if current!=source:
+                state["message"]="Home account changed. Disconnect and sign in again."
+                return
+            archive=History()
+            with closing(archive.db):
+                try:
+                    bind(archive,current,devices,None)
+                except ValueError:
+                    state["message"]="Saved sensors differ from the archive. Check the assignment."
+                    return
+            break
+        except Exception:
+            state["message"]="Waiting for three fresh Home polls before resuming."
+            await asyncio.sleep(30)
+    state.update(source=source,saved_pair=devices,paired=True,message="Resuming selected sensors.")
+    await monitor(state,devices,source)
+
+
+def restore(state):
+    try:
+        data=state["store"].load()
+        if not data:
+            return
+        region=data["region"]
+        client=new_client(region)
+        client.auth_data=data["auth"]
+        if client.auth_data.get("expireTime",float("inf"))<=time.time()*1000:
+            raise ValueError()
+        client._init_session()
+        state.update(client=client,region=region,remember=True,storage="Restored for this Windows user.")
+        if data.get("devices") and data.get("source"):
+            state["task"]=asyncio.create_task(restore_pair(state,data["devices"],data["source"]))
+        else:
+            state["task"]=asyncio.create_task(discover(state))
+    except Exception:
+        state["message"]="Saved sign-in expired or unavailable. Sign in again."
+
+
 def bind(h,src,devices,verified):
     # Prevent silent reassignment of existing time series after a new QR login.
     fingerprint=hashlib.sha256(json.dumps(devices,sort_keys=True).encode()).hexdigest()
@@ -262,6 +319,7 @@ async def authenticate(state,region):
         stage="Completing QR sign-in"
         await asyncio.wait_for(asyncio.to_thread(qr_finish,client,request),125)
         state["client"]=client
+        save_connection(state)
     except Exception as exc:
         state["message"]=f"{stage} failed ({reason(exc)}). Request a fresh QR."
         return
@@ -291,12 +349,13 @@ def start_monitor(state,devices,verified):
             bind(archive,src,devices,verified)
         except ValueError:
             raise web.HTTPUnprocessableEntity()
-    state.update(source=src,paired=True,message="Reading selected sensors…")
+    state.update(source=src,paired=True,saved_pair=devices,message="Reading selected sensors…")
+    save_connection(state)
     state["task"]=asyncio.create_task(monitor(state,devices,src))
 
 
-def create():
-    state={"message":"Ready for local sign-in.","png":None,"found":[],"written":0,"readings":{}}
+def create(store=None):
+    state={"message":"Ready for local sign-in.","png":None,"found":[],"written":0,"readings":{},"store":store}
     @web.middleware
     async def guard(req,handler):
         if req.host!=HOST or req.remote!="127.0.0.1":
@@ -315,7 +374,7 @@ def create():
         busy=state.get("task") and not state["task"].done()
         return web.json_response(dict(signed_in="client" in state,message=state["message"],qr=bool(state["png"]),busy=bool(busy),
             paired=state.get("paired",False),devices=[dict(name=n,model=m) for _,n,m in state["found"]],
-            written=state["written"],readings=state["readings"]))
+            written=state["written"],readings=state["readings"],storage=state.get("storage","")))
     async def image(req):
         if not state["png"]:
             raise web.HTTPNotFound()
@@ -324,13 +383,16 @@ def create():
         data=await req.post()
         task=state.get("task")
         if req.path=="/disconnect":
+            if not forget(state):
+                return web.json_response({"ok":False})
             if task:
                 task.cancel()
                 await asyncio.gather(task,return_exceptions=True)
             client=state.pop("client",None)
             if client and hasattr(client,"session"):
                 client.session.close()
-            state.update(found=[],paired=False,png=None,message="Disconnected.",written=0,readings={})
+            state.clear()
+            state.update(store=store,found=[],paired=False,png=None,message="Disconnected.",written=0,readings={})
         elif req.path=="/placement":
             if not state.get("paired") or not task or task.done():
                 raise web.HTTPConflict()
@@ -350,6 +412,9 @@ def create():
             region=data.get("region")
             if region not in REGIONS:
                 raise web.HTTPBadRequest()
+            if not forget(state):
+                return web.json_response({"ok":False})
+            state.update(region=region,remember=data.get("remember")=="yes",storage="")
             state.update(found=[],message="Requesting a Xiaomi QR code…",paired=False)
             state["auto_pair"]=data.get("auto_pair")=="yes"
             state["task"]=asyncio.create_task(authenticate(state,region))
@@ -367,6 +432,10 @@ def create():
         if state.get("task"):
             state["task"].cancel()
             await asyncio.gather(state["task"],return_exceptions=True)
+    async def startup(app):
+        if store is not None:
+            restore(state)
+    app.on_startup.append(startup)
     app.on_cleanup.append(cleanup)
     app.add_routes([web.get("/",index),web.get("/status",status),web.get("/qr.png",image),
                     web.post("/login",action),web.post("/discover",action),web.post("/pair",action),web.post("/placement",action),web.post("/disconnect",action)])
@@ -375,4 +444,4 @@ def create():
 
 if __name__=="__main__":
     logging.disable(logging.CRITICAL)
-    web.run_app(create(),host="127.0.0.1",port=18794,access_log=None,print=None)
+    web.run_app(create(SessionFile("xiaomi")),host="127.0.0.1",port=18794,access_log=None,print=None)

@@ -13,6 +13,7 @@ The placement labels alone do not verify where the devices are installed.
 """
 
 import argparse
+from bisect import bisect_right
 from contextlib import closing
 import csv
 from datetime import datetime, timezone
@@ -177,13 +178,16 @@ def analyze(points, *, now=None, placement_verified=False, max_skew=120, max_age
     now = _now(now)
     if type(max_age) is not int or type(max_skew) is not int or not 0 <= max_skew <= max_age:
         raise ValueError("expected 0 <= max_skew <= max_age in seconds")
+    markers = {}
     values = {name: {} for name in METRICS}
     for p in points:
         key = p.get("metric")
-        if key not in METRICS:
-            continue
         t = p.get("t")
         if type(t) is not int or not 0 <= t <= now:
+            continue
+        if key == "xiaomi_placement_verified":
+            markers[t] = markers.get(t, True) and p.get("value") == 1
+        if key not in METRICS:
             continue
         try:
             v = _value(METRICS[key][1], p.get("value"))
@@ -203,21 +207,39 @@ def analyze(points, *, now=None, placement_verified=False, max_skew=120, max_age
                 t=t, value=series[t], fresh=series[t] is not None and now - t <= max_age
             )
 
+    # A placement marker starts a new interval. Never pair across intervals.
+    boundaries = sorted(markers)
+    verified = [placement_verified is True] + [markers[t] for t in boundaries]
+    intervals = {}
+    for side, position in enumerate(POSITIONS):
+        for t, value in values[f"xiaomi_{position}_temperature"].items():
+            index = bisect_right(boundaries, t)
+            if verified[index] and value is not None:
+                intervals.setdefault(index, ({}, {}))[side][t] = value
     result = dict(
-        placement_verified=placement_verified is True,
+        placement_verified=verified[-1],
         latest=latest,
         delta=None,
         pairs=[],
+        approximate=None,
+        approximate_pairs=[],
         status="Placement unverified",
     )
-    if placement_verified is not True:
+    for index in sorted(intervals):
+        high, low = intervals[index]
+        strict = _pairs(high, low, max_skew)
+        result["pairs"].extend(strict)
+        for pair in strict:
+            del high[pair["ceiling_t"]], low[pair["floor_t"]]
+        result["approximate_pairs"].extend(_pairs(high, low, 600))
+    if not verified[-1]:
         return result
-    result["pairs"] = _pairs(
-        values["xiaomi_ceiling_temperature"], values["xiaomi_floor_temperature"], max_skew
-    )
     a, b = (latest[p].get("temperature") for p in POSITIONS)
     if not a or not b:
         result["status"] = "Missing temperature"
+    elif boundaries and min(a["t"], b["t"]) < boundaries[-1]:
+        result["status"] = "Waiting for readings after placement"
+        return result
     elif a["value"] is None or b["value"] is None:
         result["status"] = "Invalid or conflicting temperature"
     elif not a["fresh"] or not b["fresh"]:
@@ -227,6 +249,9 @@ def analyze(points, *, now=None, placement_verified=False, max_skew=120, max_age
     else:
         result["status"] = "Paired"
         result["delta"] = result["pairs"][-1]["delta"]
+    if (result["delta"] is None and a and b and a["value"] is not None and b["value"] is not None
+            and now - min(a["t"], b["t"]) <= 1200 and abs(a["t"] - b["t"]) <= 600):
+        result["approximate"] = _pairs({a["t"]: a["value"]}, {b["t"]: b["value"]}, 600)[0]
     return result
 
 

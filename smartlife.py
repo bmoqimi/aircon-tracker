@@ -13,6 +13,7 @@ from aiohttp import web
 from beca_values import decode
 from history import History
 from xiaomi_gateway import active_check
+from reader_session import SessionFile, remember, forget
 
 HOST = "127.0.0.1:18797"
 # Public Tuya device-sharing registration used by Home Assistant.
@@ -119,8 +120,74 @@ async def poll(state, key, source):
         await asyncio.sleep(120)
 
 
-def create():
-    state = {"devices":[], "message":"Ready to link Smart Life."}
+def save_connection(state):
+    if not state.get("remember"):
+        return
+    api=state["api"]
+    info=api.token_info
+    remember(state,dict(endpoint=api.endpoint,code=api.user_code,
+        token=dict(t=info.expire_time,expire_time=0,uid=info.uid,
+                   access_token=info.access_token,refresh_token=info.refresh_token),
+        key=state.get("saved_key"),source=state.get("source")))
+
+
+class Rotation:
+    """Persist SDK rotation on the event loop only while still connected."""
+    def __init__(self,state):
+        self.state=state
+        self.loop=asyncio.get_running_loop()
+
+    def update_token(self,info):
+        self.loop.call_soon_threadsafe(self.changed)
+
+    def changed(self):
+        if getattr(self.state.get("api"),"token_listener",None) is self:
+            save_connection(self.state)
+
+
+async def resume(state):
+    try:
+        key=state.get("saved_key")
+        while True:
+            try:
+                state["devices"]=await asyncio.to_thread(discover,state["api"])
+                break
+            except Exception:
+                if not key:
+                    raise
+                state["message"]="Smart Life discovery delayed. Retrying in two minutes. Disconnect to link again."
+                await asyncio.sleep(120)
+        if not key:
+            state["message"]="Smart Life restored. Choose a thermostat or refresh after adding it."
+            return
+        for i,(did,_) in enumerate(state["devices"]):
+            if did==key:
+                state.update(selected=i,message="Waiting for fresh Home polls.")
+                await poll(state,key,state["source"])
+                return
+        state["message"]="Saved thermostat unavailable. Refresh or choose a replacement."
+    except Exception:
+        state["message"]="Restore delayed. Retry refresh or disconnect and link again."
+    finally:
+        state.pop("task",None)
+
+
+def restore(state):
+    try:
+        data=state["store"].load()
+        if not data:
+            return
+        from tuya_sharing.customerapi import CustomerApi, CustomerTokenInfo
+        api=CustomerApi(CustomerTokenInfo(data["token"]),CLIENT,data["code"],data["endpoint"],Rotation(state))
+        state.update(api=api,remember=True,storage="Restored for this Windows user.",
+                     message="Checking saved connection.",saved_key=data["key"],source=data["source"])
+        state["task"]=asyncio.create_task(resume(state))
+    except Exception:
+        state["message"]="Windows could not restore this connection. Please link again."
+
+
+def create(store=None):
+    state = {"devices":[], "message":"Ready to link Smart Life.","store":store}
     lock = asyncio.Lock()
 
     @web.middleware
@@ -140,7 +207,8 @@ def create():
     async def status(req):
         return web.json_response(dict(linked="api" in state,qr="png" in state,
             devices=[list(d) for _,d in state["devices"]],message=state["message"],
-            selected=state.get("selected"),last=state.get("last")))
+            selected=state.get("selected"),last=state.get("last"),storage=state.get("storage",""),
+            restoring="task" in state and "selected" not in state))
 
     async def image(req):
         if "png" not in state:
@@ -160,13 +228,19 @@ def create():
             op = req.match_info["op"]
             try:
                 if op=="disconnect":
+                    if not forget(state):
+                        return await status(req)
+                    state["remember"]=False
                     await stop()
                     state.clear()
-                    state.update(devices=[],message="Local connection closed.")
+                    state.update(devices=[],message="Local connection closed.",store=store)
                 elif op=="qr" and "api" not in state:
                     code=form.get("code","").strip()
                     if not re.fullmatch("[a-zA-Z0-9_-]{4,64}",code):
                         raise web.HTTPBadRequest()
+                    if not forget(state):
+                        return await status(req)
+                    state.update(remember=form.get("remember")=="yes",storage="")
                     state["pending"],state["png"]=await asyncio.to_thread(request_qr,code)
                     state["message"]="Scan in Smart Life, approve, then check approval below."
                 elif op=="check" and "pending" in state:
@@ -175,10 +249,15 @@ def create():
                         state["message"]="Approval pending or expired. Approve on your phone or request a new QR."
                     else:
                         state["api"]=api
+                        if state["remember"]:
+                            api.token_listener=Rotation(state)
+                            save_connection(state)
                         del state["pending"],state["png"]
                         op="refresh"
                 elif op=="stop" and "api" in state:
                     await stop()
+                    state.update(saved_key=None,source=None)
+                    save_connection(state)
                     state["message"]="Recording stopped. Refresh to find a replacement."
                 elif op=="select" and "api" in state and "task" not in state:
                     i=int(form.get("index","-1"))
@@ -186,7 +265,9 @@ def create():
                         raise web.HTTPBadRequest()
                     source=await asyncio.to_thread(active_check)
                     state.update(selected=i,message="Checking thermostat…")
-                    state["task"]=asyncio.create_task(poll(state,state["devices"][i][0],source))
+                    state.update(saved_key=state["devices"][i][0],source=source)
+                    save_connection(state)
+                    state["task"]=asyncio.create_task(poll(state,state["saved_key"],source))
                 elif op!="refresh":
                     raise web.HTTPConflict()
                 if op=="refresh":
@@ -208,6 +289,10 @@ def create():
         await stop()
 
     app=web.Application(middlewares=[guard],client_max_size=1024)
+    async def startup(app):
+        if store is not None:
+            restore(state)
+    app.on_startup.append(startup)
     app.on_cleanup.append(cleanup)
     app.add_routes([web.get("/",index),web.get("/status",status),web.get("/qr.png",image),
                     web.post("/{op}",action)])
@@ -216,4 +301,4 @@ def create():
 
 if __name__=="__main__":
     logging.disable(logging.CRITICAL)
-    web.run_app(create(),host="127.0.0.1",port=18797,access_log=None,print=None)
+    web.run_app(create(SessionFile("smartlife")),host="127.0.0.1",port=18797,access_log=None,print=None)

@@ -1,5 +1,5 @@
 """Read-only tracker. Only the local browser can sign in or mark incidents."""
-import asyncio, time, io, csv, os, ipaddress, sys
+import asyncio, time, io, csv, os, ipaddress, sys, json
 from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -12,6 +12,20 @@ PORT=18793
 HOST=f"127.0.0.1:{PORT}"
 TZ=ZoneInfo("Europe/Madrid")
 SERVICES={"Home":"MELCloud Home","Classic":"MELCloud"}
+
+
+def monitor_info(folder):
+    try:
+        report=json.loads((folder/"health.json").read_text("utf8"))
+        stamp=int(datetime.fromisoformat(report["checked"]).timestamp())
+        storage=report.get("storage",{})
+        return dict(checked=stamp,storage=storage.get("status"),
+                    backup=storage.get("databases",{}).get("tracker",{}).get("backup_date"),
+                    xiaomi=report.get("xiaomi"),smartlife=report.get("smartlife"),
+                    lan=report.get("lan"),weather=report.get("weather"))
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        return None
+
 def page(name):
     return web.Response(text=(BASE/name).read_text(encoding="utf-8-sig"),content_type="text/html")
 
@@ -135,6 +149,8 @@ def create(history,bridge=False,lan=None,restore=True):
                 extra["placement"]=marker[1]==1
                 extra["placement_time"]=marker[0]
         if req.query.get("analysis")=="1":
+            if req.host==HOST and restore:
+                extra["monitor"]=monitor_info(BASE/"private-data")
             context=[]
             if "src" in state:
                 context=[dict(r) for r in history.db.execute(

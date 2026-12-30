@@ -76,6 +76,24 @@ class Bedroom(unittest.TestCase):
         self.assertEqual(x["delta"], 1)
         self.assertEqual(x, bedroom.analyze(reversed(points), now=NOW, placement_verified=True))
 
+    def test_approximate_matches(self):
+        readings = [reading("ceiling", NOW-1200, 23), reading("floor", NOW-600, 20)]
+        result = bedroom.analyze(readings, now=NOW, placement_verified=True)
+        self.assertIsNone(result["delta"])
+        self.assertEqual(result["approximate"]["delta"], 3)
+        self.assertIsNone(bedroom.analyze(readings, now=NOW+1, placement_verified=True)["approximate"])
+        readings.insert(1, dict(metric="xiaomi_placement_verified", t=NOW-800, value=1))
+        result = bedroom.analyze(readings, now=NOW, placement_verified=True)
+        self.assertIsNone(result["approximate"])
+        self.assertFalse(result["approximate_pairs"])
+
+    def test_strict_history_has_priority(self):
+        readings = [reading("ceiling", NOW-350, 23), reading("floor", NOW-330, 20),
+                    reading("ceiling", NOW-20, 24)]
+        result = bedroom.analyze(readings, now=NOW, placement_verified=True)
+        self.assertEqual(len(result["pairs"]), 1)
+        self.assertFalse(result["approximate_pairs"])
+
     def test_all_rows_validated_before_store(self):
         for bad in [
             dict(t=NOW + 1),

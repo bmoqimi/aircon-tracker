@@ -61,4 +61,28 @@ assert.deepEqual(beca([...sample,['online',1,t+1],['room',21,t+1]],false),['—'
 assert.equal(elements.becaSetup.hidden,true)
 assert.deepEqual(beca([['online',1,t-290],['power',1,t-290]]),[])
 assert.match(elements.becaStatus.textContent,/overdue/)
+const bedroom=(points)=>{
+  ctx.thermometers={local:true,placement:true,points:points.map(([key,age,value])=>({metric:'xiaomi_'+key,t:t-age,value}))}
+  return vm.runInContext('latest=data=thermometers;showBedroom();bedroomPairs(data.points,true)',ctx)
+}
+const high='ceiling_temperature',low='floor_temperature'
+const loose=bedroom([[high,700,25],[low,200,23]])
+assert.equal(loose.length,1)
+assert.equal(loose[0].approximate,true)
+assert.match(elements.xStatus.textContent,/Approximate.*stale.*500 s apart/)
+assert.equal(bedroom([[high,700,25],['placement_verified',300,1],[low,200,23]]).length,0)
+assert.equal(bedroom([[high,700,25],[low,99,23]]).length,0)
+assert.equal(bedroom([[high,1300,25],[low,900,23]]).length,1)
+assert.match(elements.xStatus.textContent,/over 20 minutes/)
+const preferred=bedroom([[high,350,25],[low,330,23],[high,20,24]])
+assert.equal(preferred.length,1)
+assert.equal(preferred[0].approximate,false)
+ctx.health={checked:t,storage:'ok',backup:'2026-12-30'}
+vm.runInContext('data={local:true,monitor:health};showMonitor()',ctx)
+assert.match(elements.monitorSummary.textContent,/Database verified/)
+ctx.health.checked=t-2200
+vm.runInContext('showMonitor()',ctx)
+assert.match(elements.monitorSummary.textContent,/overdue/)
+vm.runInContext('data.local=false;showMonitor()',ctx)
+assert.equal(elements.monitorPanel.hidden,true)
 console.log('Dashboard smoke checks passed')

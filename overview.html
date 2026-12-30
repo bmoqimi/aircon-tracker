@@ -37,6 +37,7 @@ html[data-mode=dark]{color-scheme:dark;--bg:#0e1a20;--paper:#162730;--ink:#ecf7f
 <details><summary>Historical reports &amp; errors</summary><div id=historyInfo></div><div class=scroll id=faults></div></details>
 <section><h2>Cold-air markers & operating periods</h2><p class=sub id=diagnosis></p><div id=events class=scroll></div></section>
 <section id=guide><h2>What the evidence suggests</h2><div id=advice></div></section>
+<details id=monitorPanel hidden><summary id=monitorSummary>Local database and services</summary><div id=monitorInfo></div></details>
 <details><summary>Fan coil · simulation only</summary><div id=fan></div></details>
 <details><summary>API coverage & last readings in range</summary><div id=coverage></div></details>
 <details><summary>Daily comparison · Madrid time</summary><div id=days></div></details>
@@ -72,9 +73,10 @@ function draw(){
  let {rows,points,marks,start,end}=data,group=$('group').value
  const names={xiaomi_ceiling_temperature:'Ceiling',xiaomi_floor_temperature:'Floor',xiaomi_ceiling_humidity:'Ceiling RH',xiaomi_floor_humidity:'Floor RH',bedroomDelta:'Outlet − floor',zoneFlow:'Zone 1 flow',zoneReturn:'Zone 1 return',weather_temperature:'Barcelona',weather_dew_point:'Dew point',weather_humidity:'Humidity',weather_wind:'Wind',weather_precipitation:'Precipitation',tank:'Tank',target:'Tank target',flow:'Flow',return_water:'Return',outdoor:'Outdoor',room:'Zone 1',room_target:'Room target',delta:'Flow − return',hz:'Frequency',energy:'Electrical input',energy_produced:'Thermal output',compressor:'Running (1/0)'}
  const colors=['#8c76e8','#8599a5','#ea8844','#19b396','#4296da']
- const keys={bedroom:['xiaomi_ceiling_temperature','xiaomi_floor_temperature'],bedroomRH:['xiaomi_ceiling_humidity','xiaomi_floor_humidity'],bedroomDelta:['bedroomDelta'],zone:['zoneFlow','zoneReturn'],weather:['weather_temperature','weather_dew_point','outdoor'],humidity:['weather_humidity'],wind:['weather_wind'],rain:['weather_precipitation'],water:['tank','target','flow','return_water'],air:['outdoor','room','room_target'],delta:['delta'],hz:rows.some(r=>Number.isFinite(r.hz))?['hz']:['compressor'],energy:['energy','energy_produced']}[group]
+ const keys={bedroom:['xiaomi_ceiling_temperature','xiaomi_floor_temperature'],bedroomRH:['xiaomi_ceiling_humidity','xiaomi_floor_humidity'],bedroomDelta:['bedroomDelta','bedroomApprox'],zone:['zoneFlow','zoneReturn'],weather:['weather_temperature','weather_dew_point','outdoor'],humidity:['weather_humidity'],wind:['weather_wind'],rain:['weather_precipitation'],water:['tank','target','flow','return_water'],air:['outdoor','room','room_target'],delta:['delta'],hz:rows.some(r=>Number.isFinite(r.hz))?['hz']:['compressor'],energy:['energy','energy_produced']}[group]
  let lines=keys.map(k=>rows.map(r=>[r.t,k==='delta'&&Number.isFinite(r.flow)&&Number.isFinite(r.return_water)?r.flow-r.return_water:k==='compressor'&&typeof r[k]==='boolean'?+r[k]:r[k]]).filter(x=>Number.isFinite(x[1])))
  const report={zoneFlow:'flow_temperature_zone1',zoneReturn:'return_temperature_zone1',room_target:'room_target',flow:'flow_temperature',return_water:'return_temperature',room:'room_temperature',energy:'energy_consumed',energy_produced:'energy_produced',tank:'tank_water_temperature',outdoor:'outdoor_temperature',target:'set_tank_water_temperature'}
+ const comparison=group==='bedroomDelta'?bedroomPairs(points,data.placement):null
  const flags=keys.map((k,i)=>{
   const metric=report[k]||k
   let extra=points.filter(p=>p.t&&(p.metric===metric||(k==='target'&&p.metric==='tank_target_temperature'))).map(p=>[p.t,p.value])
@@ -82,7 +84,10 @@ function draw(){
    const prior=latest.points.findLast(p=>p.metric===k&&p.t<start&&start-p.t<3600)
    if(prior)extra.unshift([prior.t,prior.value])
   }
-  if(k==='bedroomDelta')extra=bedroomPairs(points,data.placement)
+  if(comparison){
+   lines[i]=comparison.filter(p=>p.approximate===(i===1)).map(p=>[p.t,p.delta])
+   return lines[i].length?'':' (none)'
+  }
   if(k==='delta'){
    const returns=new Map(points.filter(p=>p.t&&p.metric==='return_temperature').map(p=>[p.t,p.value]))
    extra=points.filter(p=>p.metric==='flow_temperature'&&returns.has(p.t)).map(p=>[p.t,p.value-returns.get(p.t)])
@@ -105,6 +110,10 @@ function draw(){
  for(let e of periods)if(['Heating interruption','Confirmed defrost','Hot water','Defrost reported','Possible defrost','Legionella','Freeze protection'].includes(e.mode)){ctx.fillStyle=e.mode==='Hot water'?'#f0aa4435':e.mode==='Heating interruption'?'#d4569229':'#58aafa30';ctx.fillRect(x(e.first.t),20,Math.max(2,x(e.last.t)-x(e.first.t)),206)}
  const hourly=lines.map((l,i)=>keys[i].startsWith('weather_')?weatherIntervals(l,start,end):null)
  lines.forEach((line,i)=>{ctx.strokeStyle=ctx.fillStyle=colors[i];ctx.lineWidth=2;ctx.beginPath();let last=null
+ if(comparison){
+  for(const [t,v] of line)ctx.fillRect(x(t)-3,y(v)-3,6,6)
+  return
+ }
  if(hourly[i]){
   for(let [a,b,v,t] of hourly[i]){
    if(a===last)ctx.lineTo(x(a),y(v));else ctx.moveTo(x(a),y(v))
@@ -139,6 +148,11 @@ function draw(){
   }
   for(let line of lines)for(let [t] of line)if(near===null||Math.abs(t-time)<Math.abs(near-time))near=t
   if(near==null)return
+  if(comparison){
+   const pair=comparison.find(p=>p.t===near)
+   $('tip').textContent=(pair.approximate?'Approximate ':'')+temp(pair.delta)+' / '+pairTimes(pair.a,pair.b)
+   return
+  }
   $('tip').textContent=[fmt(near),...lines.map((l,i)=>{let p=l.find(z=>z[0]===near);return p?names[keys[i]]+' '+Number(p[1].toFixed(3)):null}).filter(Boolean)].join(' · ')
  }
 }
@@ -194,25 +208,35 @@ function nearby(t,points){
  const errors=near.filter(p=>p.metric==='error_event')
  return [paired?'Outlet minus floor '+temp(high.value-low.value):'',w.t?'Barcelona '+temp(w.temperature)+' · '+measure(w.humidity,'%'):'',flow.length?'Lowest nearby flow '+temp(Math.min(...flow)):'',errors.length?'Fault within 10 min':''].filter(Boolean).join(' · ')
 }
+function pairTimes(a,b){
+ return 'Outlet '+fmt(a.t)+' / floor '+fmt(b.t)+' / '+Math.abs(a.t-b.t)+' s apart'
+}
 function bedroomPairs(points,prior){
- const pairs=[],queues=[[],[]]
- let enabled=prior===true
- for(let p of points){
-  if(!p.t)continue
-  if(p.metric==='xiaomi_placement_verified'){
-   enabled=p.value===1;queues[0]=[];queues[1]=[]
-  }
-  let side=['xiaomi_ceiling_temperature','xiaomi_floor_temperature'].indexOf(p.metric)
-  if(enabled&&side>=0)queues[side]=[p]
-  if(p.metric==='xiaomi_placement_verified')continue
-  if(enabled&&side>=0){
-   let a=queues[0].at(-1),b=queues[1].at(-1)
-   if(a&&b&&Math.abs(a.t-b.t)<=120){
-    pairs.push([Math.max(a.t,b.t),a.value-b.value]);queues[0]=[];queues[1]=[]
+ const pairs=[]
+ let enabled=prior===true,high=new Map(),low=new Map()
+ function flush(){
+  // Reserve strict matches first. Only unmatched readings can form approximate pairs.
+  for(const skew of [120,600]){
+   const highs=[...high.values()].sort((a,b)=>b.t-a.t),lows=[...low.values()].sort((a,b)=>b.t-a.t)
+   let i=0,j=0
+   while(i<highs.length&&j<lows.length){
+    const a=highs[i],b=lows[j]
+    if(a.t-b.t>skew){i++;continue}
+    if(b.t-a.t>skew){j++;continue}
+    pairs.push({t:Math.max(a.t,b.t),a,b,delta:a.value-b.value,approximate:skew>120})
+    high.delete(a.t);low.delete(b.t);i++;j++
    }
   }
+  high.clear();low.clear()
  }
- return pairs
+ const relevant=points.filter(p=>p.t&&p.t<=now()&&['xiaomi_placement_verified','xiaomi_ceiling_temperature','xiaomi_floor_temperature'].includes(p.metric))
+ relevant.sort((a,b)=>a.t-b.t||Number(b.metric==='xiaomi_placement_verified')-Number(a.metric==='xiaomi_placement_verified'))
+ for(const p of relevant){
+  if(p.metric==='xiaomi_placement_verified'){flush();enabled=p.value===1;continue}
+  if(enabled&&Number.isFinite(p.value))(p.metric==='xiaomi_ceiling_temperature'?high:low).set(p.t,p)
+ }
+ flush()
+ return pairs.sort((a,b)=>a.t-b.t)
 }
 function showBedroom(){
  $('xSetup').hidden=!data.local
@@ -230,9 +254,14 @@ function showBedroom(){
   block(container.lastChild,'small',rh?measure(rh.value,'% RH')+' · '+fmt(rh.t)+(now()-rh.t>600?' · stale':''):'No humidity')
  }
  let [a,b]=readings
- let ok=verified&&a&&b&&Math.min(a.t,b.t)>=(confirmed?.t||0)&&now()-Math.min(a.t,b.t)<=600&&Math.abs(a.t-b.t)<=120
- tile(container,'Outlet − floor',ok?temp(a.value-b.value):'—')
- $('xStatus').textContent=!verified?'Confirm placement in Xiaomi setup once the ceiling sensor is at the air outlet and the floor sensor is in the bedroom.':ok?'Positive means warmer air at the outlet. This does not confirm fan operation.':'Waiting for temperatures less than 10 minutes old and within 2 minutes of each other.'
+ const comparable=verified&&a&&b&&Number.isFinite(a.value)&&Number.isFinite(b.value)&&Math.min(a.t,b.t)>=(confirmed?.t||0)
+ const age=comparable?now()-Math.min(a.t,b.t):Infinity,skew=comparable?Math.abs(a.t-b.t):Infinity
+ const strict=age<=600&&skew<=120,approx=!strict&&age<=1200&&skew<=600
+ tile(container,approx?'Outlet - floor (approximate)':'Outlet - floor',strict||approx?temp(a.value-b.value):'-')
+ $('xStatus').textContent=!verified?'Confirm placement in Xiaomi setup once the ceiling sensor is at the air outlet and the floor sensor is in the bedroom.':
+  strict||approx?(approx?'Approximate comparison only. '+(age>600?'Older reading is stale. ':''):'')+pairTimes(a,b)+'. Positive means warmer air at the outlet. This does not confirm fan operation.':
+  comparable&&age>1200?'No current comparison. At least one temperature is over 20 minutes old.':
+  'Waiting for two readings within 10 minutes of each other. Diagnostics require readings within 2 minutes.'
 }
 function showBeca(){
  $('becaSetup').hidden=!data.local
@@ -261,7 +290,23 @@ function showBeca(){
  tile(container,'Mode',setting('mode'))
  tile(container,'Fan setting',setting('fan'))
 }
+function showMonitor(){
+ const m=data.monitor, panel=$('monitorPanel')
+ panel.hidden=!data.local||m===undefined
+ if(panel.hidden)return
+ const fresh=m&&now()-m.checked>=0&&now()-m.checked<2100
+ const summary=!m?'No health check recorded':!fresh?'Health check overdue':
+  m.storage!=='ok'?'Database check required':'Database verified'
+ $('monitorSummary').textContent='Local monitoring · '+summary
+ const info=$('monitorInfo');info.replaceChildren()
+ if(!m)return
+ block(info,'p','Checked '+fmt(m.checked)+' · Last verified tracker backup '+(m.backup||'unavailable'))
+ for(const [key,name] of Object.entries({xiaomi:'Xiaomi',smartlife:'Smart Life',lan:'LAN',weather:'Barcelona weather'})){
+  block(info,'p',name+' · '+(m[key]||'Not checked'))
+ }
+}
 function render(){
+ showMonitor()
  showBedroom()
  showBeca()
  showHistory(data.points)

@@ -12,6 +12,7 @@
 <div>On your phone, open Smart Life → Me → Settings → Account and Security → User Code.</div>
 <input id=code required type=password autocomplete=off minlength=4 maxlength=64 placeholder="Paste your User Code here">
 <small>Tuya’s device-sharing approval may show Home Assistant. This tracker uses its public integration ID. Approval may grant access to more devices and actions than this reader uses. Check the permissions on your phone before approving.</small>
+<label><input id=remember type=checkbox style="width:auto"> Remember this connection and selected devices on this PC. Windows protects the saved session for your user account.</label>
 <p><button>Show Smart Life QR</button></p></form>
 <p id=message role=status>Checking connection…</p>
 <div id=scan hidden><img alt="Scan in Smart Life" id=qr><p>In Smart Life, tap + → Scan. Approve on your phone.</p>
@@ -21,13 +22,15 @@
 <button id=refresh>Refresh devices</button>
 <button id=stop hidden>Stop recording</button>
 <p id=last></p></div>
+<p id=storage></p>
 <button id=disconnect hidden>Disconnect</button>
 </section>
-<p><small>The account connection stays in this reader’s memory until it closes or expires. Closing this tab leaves it running. Disconnect clears the local connection. Revoke sharing separately in Smart Life if needed.</small></p>
+<p><small>Without Remember, closing the reader requires a fresh login. Closing this tab leaves collection running. Disconnect removes the local session. Device measurements stay in the archive. Revoke sharing separately in the app if needed.</small></p>
 <script>
 const $=id=>document.getElementById(id)
 let busy=false,previous=''
 function draw(s){
+ $('storage').textContent=s.storage||''
  $('message').textContent=s.message
  $('login').hidden=s.linked||s.qr
  $('scan').hidden=!s.qr
@@ -36,7 +39,7 @@ function draw(s){
  $('linked').hidden=!s.linked
  $('disconnect').hidden=!s.linked&&!s.qr
  $('disconnect').textContent=s.qr?'Cancel QR':'Disconnect'
- $('refresh').hidden=s.selected!==null
+ $('refresh').hidden=s.selected!==null||s.restoring
  $('stop').hidden=s.selected===null
  $('choice').hidden=!s.devices.length||s.selected!==null
  $('last').textContent=s.last?'Last cloud poll '+new Date(s.last*1000).toLocaleString():''
@@ -59,8 +62,8 @@ async function run(path='status',values={}){
  }catch{$('message').textContent='Request failed. Check the local reader and try again.'}
  finally{busy=false;buttons.forEach(b=>b.disabled=false)}
 }
-$('login').onsubmit=e=>{e.preventDefault();const code=$('code').value.trim();$('code').value='';run('qr',{code})}
+$('login').onsubmit=e=>{e.preventDefault();const code=$('code').value.trim();$('code').value='';run('qr',{code,remember:$('remember').checked?'yes':'no'})}
 for(const op of ['check','refresh','stop','disconnect'])$(op).onclick=()=>run(op)
 $('select').onclick=()=>{if($('device').value!=='')run('select',{index:$('device').value})}
-run();setInterval(()=>{if(!$('stop').hidden)run()},10000)
+run();setInterval(()=>{if(!$('linked').hidden)run()},10000)
 </script></html>
