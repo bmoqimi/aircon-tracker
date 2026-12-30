@@ -8,6 +8,7 @@
 <button id=login>Show Xiaomi sign-in QR</button></div>
 <p id=status role=status>Checking local connection…</p>
 <img id=qr hidden alt="Scan this QR with Xiaomi Home">
+<button id=discover hidden>Retry discovery</button>
 <div id=pair hidden>
 <label>Ceiling / air outlet <select id=ceiling></select></label>
 <label>Floor <select id=floor></select></label>
@@ -22,9 +23,10 @@ let prior=''
 async function update(){
  const s=await (await fetch('/status')).json()
  $('status').textContent=s.message
- $('signin').hidden=s.busy||s.devices.length>=2
+ $('signin').hidden=s.busy||s.signed_in
+ $('discover').hidden=!s.signed_in||s.busy||s.paired
  $('disconnect').textContent=s.qr?'Cancel this QR':'Disconnect'
- $('disconnect').hidden=!s.busy&&!s.devices.length
+ $('disconnect').hidden=!s.busy&&!s.signed_in
  if(s.qr&&$('qr').hidden)$('qr').src='/qr.png?at='+Date.now()
  if(!s.qr)$('qr').removeAttribute('src')
  $('qr').hidden=!s.qr
@@ -59,6 +61,7 @@ async function post(path,values={}){
 $('confirm').onclick=()=>post('placement',{placement:'yes'})
 $('stop').onclick=()=>post('placement',{placement:'no'})
 $('login').onclick=()=>post('login',{region:$('region').value})
+$('discover').onclick=()=>post('discover')
 $('disconnect').onclick=()=>post('disconnect')
 $('start').onclick=()=>{if(!$('ceiling').value||!$('floor').value)return $('error').textContent='Choose both sensors.';post('pair',{ceiling:$('ceiling').value,floor:$('floor').value,placement:$('placement').checked?'yes':'no'})}
 update();setInterval(()=>update().catch(()=>$('status').textContent='Helper unavailable. Run Xiaomi.cmd.'),2000)

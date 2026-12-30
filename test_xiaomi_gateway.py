@@ -31,6 +31,22 @@ class Gateway(unittest.IsolatedAsyncioTestCase):
         self.assertIn("device discovery failed",state["message"])
         self.assertNotIn("private",state["message"])
         self.assertIsNone(state["png"])
+        self.assertIs(state["client"],client)
+        client.get_devices_list.side_effect=None
+        client.get_devices_list.return_value=[dict(name=p,model="miaomiaoce.sensor_ht.t2",did="blt."+p)
+                                              for p in ("ceiling","floor")]
+        await x.discover(state)
+        self.assertEqual(len(state["found"]),2)
+        client._complete_qr_login.assert_called_once()
+
+    async def test_unconfirmed_login(self):
+        state={}
+        with patch.object(x,"qr_start",return_value=(Mock(),{},b"dummy")),patch.object(
+                x,"qr_finish",side_effect=KeyError("private")):
+            await x.authenticate(state,"de")
+        self.assertNotIn("client",state)
+        self.assertNotIn("private",state["message"])
+        self.assertIsNone(state["png"])
 
     def test_device_selection(self):
         one=dict(did="blt.example",model="miaomiaoce.sensor_ht.t2",name="ceiling")

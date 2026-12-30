@@ -199,24 +199,44 @@ def active_check():
         return active_source(h)
 
 
+def reason(exc):
+    if type(exc).__name__ in ("APIError","LoginError"):
+        code=re.match(r"code: (-?[0-9]{1,10}),",str(exc))
+        if code:
+            return "Xiaomi code "+code[1]
+    if isinstance(exc,TimeoutError):
+        return "Timeout"
+    if isinstance(exc,KeyError):
+        return "Incomplete response"
+    return type(exc).__name__ if type(exc).__name__ in (
+        "ConnectionError","ReadTimeout","SSLError","JSONDecodeError","ValueError") else "Unexpected response"
+
+
+async def discover(state):
+    state.update(found=[],message="Sign-in approved. Looking for Bluetooth thermometers.")
+    try:
+        devices=await asyncio.wait_for(asyncio.to_thread(state["client"].get_devices_list),60)
+        found=sensors(devices)
+        state.update(found=found,message="Choose the two sensor names below." if len(found)>1
+                     else f"Sign-in approved. Found {len(found)} compatible monitors among {len(devices)} devices. Check the region and gateway.")
+    except Exception as exc:
+        state["message"]=f"Sign-in approved, but device discovery failed ({reason(exc)}). Retry discovery or disconnect to change region."
+
+
 async def authenticate(state,region):
+    stage="Requesting QR"
     try:
         client,request,state["png"]=await asyncio.wait_for(asyncio.to_thread(qr_start,region),40)
-        state["message"]="Use the scanner inside the signed-in Xiaomi Home app. If a browser opens with error 70016, cancel and request a new QR."
+        state["message"]="Scan inside the signed-in Xiaomi Home app. Approve only the sign-in you requested."
+        stage="Completing QR sign-in"
         await asyncio.wait_for(asyncio.to_thread(qr_finish,client,request),125)
-        state["png"]=None
-        state["message"]="Sign-in approved. Looking for Bluetooth thermometers…"
-        try:
-            found=sensors(await asyncio.wait_for(asyncio.to_thread(client.get_devices_list),60))
-        except Exception:
-            state["message"]="Sign-in approved, but device discovery failed. Check the Xiaomi Home region."
-            return
-        state.update(client=client,found=found,message="Choose the two sensor names below." if len(found)>1
-                     else "Fewer than two compatible Bluetooth monitors reported. Check your Xiaomi region and gateway.")
-    except Exception:
-        state["message"]="Sign-in was not confirmed. Generate a fresh QR and scan it inside Xiaomi Home."
+        state["client"]=client
+    except Exception as exc:
+        state["message"]=f"{stage} failed ({reason(exc)}). Request a fresh QR."
+        return
     finally:
         state["png"]=None
+    await discover(state)
 
 
 def create():
@@ -237,7 +257,7 @@ def create():
         return web.Response(text=Path(__file__).with_name("xiaomi.html").read_text("utf8"),content_type="text/html")
     async def status(req):
         busy=state.get("task") and not state["task"].done()
-        return web.json_response(dict(message=state["message"],qr=bool(state["png"]),busy=bool(busy),
+        return web.json_response(dict(signed_in="client" in state,message=state["message"],qr=bool(state["png"]),busy=bool(busy),
             paired=state.get("paired",False),devices=[dict(name=n,model=m) for _,n,m in state["found"]],
             written=state["written"],readings=state["readings"]))
     async def image(req):
@@ -264,7 +284,13 @@ def create():
             state["message"]="Placement updated starting now."
         elif task and not task.done():
             raise web.HTTPConflict()
+        elif req.path=="/discover":
+            if "client" not in state or state["paired"]:
+                raise web.HTTPConflict()
+            state["task"]=asyncio.create_task(discover(state))
         elif req.path=="/login":
+            if "client" in state:
+                raise web.HTTPConflict()
             region=data.get("region")
             if region not in REGIONS:
                 raise web.HTTPBadRequest()
@@ -297,7 +323,7 @@ def create():
             await asyncio.gather(state["task"],return_exceptions=True)
     app.on_cleanup.append(cleanup)
     app.add_routes([web.get("/",index),web.get("/status",status),web.get("/qr.png",image),
-                    web.post("/login",action),web.post("/pair",action),web.post("/placement",action),web.post("/disconnect",action)])
+                    web.post("/login",action),web.post("/discover",action),web.post("/pair",action),web.post("/placement",action),web.post("/disconnect",action)])
     return app
 
 
