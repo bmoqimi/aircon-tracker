@@ -25,14 +25,57 @@ class Blocked(Exception):
     pass
 
 
-def matches(proc, script, args=()):
-    if proc.username() != psutil.Process().username() or Path(proc.cwd()).resolve() != ROOT:
-        return False
+def process_image(proc):
+    image = Path(proc.exe())
+    if image.is_absolute():
+        return image.resolve()
+    # Some Windows environments report a path with the drive missing.
+    # Ask Windows for the full path rather than guessing the drive.
+    import ctypes
+    from ctypes import wintypes
+    import win32api
+    query = ctypes.WinDLL("kernel32", use_last_error=True).QueryFullProcessImageNameW
+    query.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    query.restype = wintypes.BOOL
+    handle = win32api.OpenProcess(0x1000, False, proc.pid)  # QUERY_LIMITED_INFORMATION
+    try:
+        size = wintypes.DWORD(32768)
+        buf = ctypes.create_unicode_buffer(size.value)
+        if not query(int(handle), 0, buf, ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return Path(buf.value).resolve()
+    finally:
+        handle.Close()
+
+
+def mismatch(proc, script, args=()):
+    if proc.username().casefold() != psutil.Process().username().casefold():
+        return "Windows account"
+    if process_image(proc) not in PYTHONS:
+        return "Python executable"
+    cwd = Path(proc.cwd()).resolve()
     cmd = proc.cmdline()
-    if not cmd or Path(proc.exe()).resolve() not in PYTHONS or (ROOT / cmd[0]).resolve() not in PYTHONS:
-        return False
-    tail = cmd[2:] if cmd[1:2] == ["-u"] else cmd[1:]
-    return bool(tail and (ROOT / tail[0]).resolve() == ROOT / script and tuple(tail[1:]) == args)
+    if not cmd:
+        return "missing command line"
+    launcher = Path(cmd[0])
+    if launcher.name.lower() not in ("python", "pythonw", "python.exe", "pythonw.exe"):
+        return "launcher name"
+    if launcher.parent != Path(".") and (cwd / launcher).resolve() not in PYTHONS:
+        return "launcher path"
+    tail = cmd[1:]
+    while tail and tail[0] in ("-u", "-B", "-E", "-s"):
+        tail = tail[1:]
+    if not tail or tail[0].startswith("-"):
+        return "missing script or unsupported interpreter options"
+    if (cwd / tail[0]).resolve() != ROOT / script:
+        return "project script path"
+    if tuple(tail[1:]) != args:
+        return "unexpected script arguments"
+    return None
+
+
+def matches(proc, script, args=()):
+    return mismatch(proc, script, args) is None
 
 
 def watcher():
@@ -61,15 +104,22 @@ def listeners():
         if not c.pid:
             raise Blocked("Cannot identify a port owner.")
         p = psutil.Process(c.pid)
+        candidates = []
         if host == LOCAL and port in READERS:
-            ok = matches(p, READERS[port][0])
+            candidates = [(READERS[port][0], ())]
         elif host == LOCAL:
-            ok = matches(p, "tracker.py") or matches(p, "tracker.py", ("--bridge",))
-        else:
-            ok = (port == 18793 and any(ipaddress.ip_address(host) in n for n in background.PRIVATE)
-                  and (matches(p, "lan_view.py", (host,)) or matches(p, "tracker.py")))
-        if not ok or (host, port) in result:
-            raise Blocked(f"Unverified owner of port {port}. No other application will be stopped.")
+            candidates = [("tracker.py", ()), ("tracker.py", ("--bridge",))]
+        elif port == 18793 and any(ipaddress.ip_address(host) in n for n in background.PRIVATE):
+            candidates = [("lan_view.py", (host,)), ("tracker.py", ())]
+        if (host, port) in result:
+            raise Blocked(f"Duplicate listener on port {port}.")
+        try:
+            checks = [mismatch(p, script, args) for script, args in candidates]
+        except (psutil.Error, OSError) as exc:
+            raise Blocked(f"Cannot inspect port {port}, PID {p.pid} ({type(exc).__name__}).") from exc
+        if None not in checks:
+            reason = ", ".join(sorted(set(checks))) or "unexpected network interface"
+            raise Blocked(f"Port {port}, PID {p.pid} failed verification: {reason}.")
         result[host, port] = p
     for (host, port), p in result.items():
         if host != LOCAL and p != result.get((LOCAL, 18793)) and not matches(p, "lan_view.py", (host,)):
@@ -150,10 +200,23 @@ def upgrade():
     raise Blocked("Portal verification timed out. Check private-data/background.log.")
 
 
+def report(message):
+    # Keep only fixed diagnostic labels, never process arguments or credentials.
+    try:
+        (background.DATA / "portal-upgrade.log").write_text(message + "\n", encoding="utf8")
+    except OSError:
+        pass
+    print(message, flush=True)
+
+
 if __name__ == "__main__":
     try:
         upgrade()
     except Blocked as exc:
-        sys.exit(str(exc))
+        report(str(exc))
+        sys.exit(1)
     except Exception as exc:
-        sys.exit("Upgrade failed (" + type(exc).__name__ + "). Check the local installation.")
+        report("Upgrade failed (" + type(exc).__name__ + ").")
+        sys.exit(1)
+    else:
+        report("Portal upgrade verified.")

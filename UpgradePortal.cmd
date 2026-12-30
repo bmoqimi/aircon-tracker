@@ -11,6 +11,6 @@ if errorlevel 1 (
 if errorlevel 1 goto failed
 exit /b 0
 :failed
-echo Upgrade incomplete. Run this from your normal Windows account.
+echo Upgrade incomplete. See private-data\portal-upgrade.log for the last check.
 pause
 exit /b 1
