@@ -4,7 +4,7 @@
 <a href="http://127.0.0.1:18793/">← Heating dashboard</a>
 <h1>Bedroom monitors</h1>
 <p>Read temperature and humidity from two Bluetooth sensors through Xiaomi Home. This uses the community mijiaAPI client. Xiaomi sign-in may grant wider account access than these readings. The tracker only requests device discovery and sensor history.</p>
-<section><div id=signin><label>Account region <select id=region><option value=de>Europe</option><option value=cn>Mainland China</option></select></label>
+<section><p>Open <b>Xiaomi Home</b> on your phone and sign in to the account that shows both sensors. Use the app’s <b>Scan</b> option. Avoid the phone camera and browser.</p><div id=signin><label>Account region <select id=region><option value=de>Europe</option><option value=cn>Mainland China</option></select></label>
 <button id=login>Show Xiaomi sign-in QR</button></div>
 <p id=status role=status>Checking local connection…</p>
 <img id=qr hidden alt="Scan this QR with Xiaomi Home">
@@ -23,6 +23,7 @@ async function update(){
  const s=await (await fetch('/status')).json()
  $('status').textContent=s.message
  $('signin').hidden=s.busy||s.devices.length>=2
+ $('disconnect').textContent=s.qr?'Cancel this QR':'Disconnect'
  $('disconnect').hidden=!s.busy&&!s.devices.length
  if(s.qr&&$('qr').hidden)$('qr').src='/qr.png?at='+Date.now()
  if(!s.qr)$('qr').removeAttribute('src')

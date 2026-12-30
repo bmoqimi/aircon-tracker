@@ -104,6 +104,10 @@ def new_client(region):
 
     with tempfile.TemporaryDirectory() as d:
         client=Session(str(Path(d)/"unused.json"))
+    # Windows may return English_United Kingdom instead of an API locale.
+    if not re.fullmatch(r"[a-z]{2}_[A-Z]{2}",client.locale):
+        client.locale="en_GB" if region=="de" else "zh_CN"
+        client.service_login_url=client.service_login_url.split("&_locale=",1)[0]+"&_locale="+client.locale
     client.api_base_url=REGIONS[region]
     return client
 
@@ -119,7 +123,7 @@ def qr_start(region):
 
 def qr_finish(client,request):
     client._complete_qr_login(request)
-    return sensors(client.get_devices_list())
+    return None
 
 
 def bind(h,src,devices,verified):
@@ -198,12 +202,19 @@ def active_check():
 async def authenticate(state,region):
     try:
         client,request,state["png"]=await asyncio.wait_for(asyncio.to_thread(qr_start,region),40)
-        state["message"]="Scan with Xiaomi Home and approve only the sign-in you requested."
-        found=await asyncio.wait_for(asyncio.to_thread(qr_finish,client,request),180)
+        state["message"]="Use the scanner inside the signed-in Xiaomi Home app. If a browser opens with error 70016, cancel and request a new QR."
+        await asyncio.wait_for(asyncio.to_thread(qr_finish,client,request),125)
+        state["png"]=None
+        state["message"]="Sign-in approved. Looking for Bluetooth thermometers…"
+        try:
+            found=sensors(await asyncio.wait_for(asyncio.to_thread(client.get_devices_list),60))
+        except Exception:
+            state["message"]="Sign-in approved, but device discovery failed. Check the Xiaomi Home region."
+            return
         state.update(client=client,found=found,message="Choose the two sensor names below." if len(found)>1
                      else "Fewer than two compatible Bluetooth monitors reported. Check your Xiaomi region and gateway.")
     except Exception:
-        state["message"]="QR sign-in expired or unavailable. Check your Xiaomi region and try again."
+        state["message"]="Sign-in was not confirmed. Generate a fresh QR and scan it inside Xiaomi Home."
     finally:
         state["png"]=None
 

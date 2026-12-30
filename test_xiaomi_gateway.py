@@ -12,6 +12,26 @@ class Gateway(unittest.IsolatedAsyncioTestCase):
         self.h=History(":memory:")
         self.addCleanup(self.h.db.close)
 
+    def test_windows_locale(self):
+        try:
+            import mijiaAPI
+        except ImportError:
+            self.skipTest("Optional Xiaomi package missing")
+        with patch("locale.getlocale",return_value=("English_United Kingdom","utf8")):
+            client=x.new_client("de")
+            self.assertEqual(client.locale,"en_GB")
+            self.assertTrue(client.service_login_url.endswith("_locale=en_GB"))
+
+    async def test_device_failure_separate_from_login(self):
+        state={}
+        client=Mock()
+        client.get_devices_list.side_effect=ValueError("private")
+        with patch.object(x,"qr_start",return_value=(client,{},b"dummy")):
+            await x.authenticate(state,"de")
+        self.assertIn("device discovery failed",state["message"])
+        self.assertNotIn("private",state["message"])
+        self.assertIsNone(state["png"])
+
     def test_device_selection(self):
         one=dict(did="blt.example",model="miaomiaoce.sensor_ht.t2",name="ceiling")
         self.assertEqual(len(x.sensors([one,one,dict(one,did="abc"),dict(one,model="fan.test")])),1)
