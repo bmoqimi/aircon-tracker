@@ -21,6 +21,21 @@ class Gateway(unittest.IsolatedAsyncioTestCase):
             client=x.new_client("de")
             self.assertEqual(client.locale,"en_GB")
             self.assertTrue(client.service_login_url.endswith("_locale=en_GB"))
+            self.assertIn("&sid=xiaomiio&",client.service_login_url)
+            self.assertIn("&sid=mijia&",x.new_client("cn").service_login_url)
+
+    async def test_auto_pair_unique_names_only(self):
+        client=Mock()
+        state=dict(client=client,auto_pair=True)
+        devices=[dict(name=p,model="miaomiaoce.sensor_ht.t2",did="blt."+str(i))
+                 for i,p in enumerate(("sensor bedroom","Floor"," ceiling ","floor"))]
+        with patch.object(x,"start_monitor") as start:
+            client.get_devices_list.return_value=devices
+            await x.discover(state)
+            start.assert_not_called()
+            client.get_devices_list.return_value=devices[:3]
+            await x.discover(state)
+            start.assert_called_once_with(state,{"ceiling":"blt.2","floor":"blt.1"},False)
 
     async def test_device_failure_separate_from_login(self):
         state={}

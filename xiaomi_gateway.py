@@ -96,6 +96,8 @@ def new_client(region):
 
         def _init_session(self):
             super()._init_session()
+            if region=="de":
+                self.session.headers["Cookie"] += ";userId="+str(self.auth_data["userId"])
             request=self.session.request
             def bounded(*args,**kw):
                 kw.setdefault("timeout",25)
@@ -109,6 +111,9 @@ def new_client(region):
         client.locale="en_GB" if region=="de" else "zh_CN"
         client.service_login_url=client.service_login_url.split("&_locale=",1)[0]+"&_locale="+client.locale
     client.api_base_url=REGIONS[region]
+    # io.mi.com requires a login for its own service, unlike api.mijia.tech.
+    if region=="de":
+        client.service_login_url=client.service_login_url.replace("sid=mijia&","sid=xiaomiio&")
     return client
 
 
@@ -185,9 +190,9 @@ async def monitor(state,devices,src):
                 await asyncio.sleep(5)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
                 errors+=1
-                state["message"]="Read delayed. Check device compatibility, region and Home collector."
+                state["message"]=f"Read delayed ({reason(exc)}). Check device compatibility, region and Home collector."
                 await asyncio.sleep(min(1800,30*2**min(6,errors-1)))
 
 
@@ -219,6 +224,11 @@ async def discover(state):
         found=sensors(devices)
         state.update(found=found,message="Choose the two sensor names below." if len(found)>1
                      else f"Sign-in approved. Found {len(found)} compatible monitors among {len(devices)} devices. Check the region and gateway.")
+        if state.get("auto_pair") and (devices_by_name:=named_pair(found)):
+            try:
+                start_monitor(state,devices_by_name,False)
+            except web.HTTPException:
+                state["message"]="Signed in. Check the Home feed and saved sensor assignment before collecting."
     except Exception as exc:
         state["message"]=f"Sign-in approved, but device discovery failed ({reason(exc)}). Retry discovery or disconnect to change region."
 
@@ -237,6 +247,31 @@ async def authenticate(state,region):
     finally:
         state["png"]=None
     await discover(state)
+
+
+def named_pair(found):
+    selected={}
+    for pos in bedroom.POSITIONS:
+        matches=[did for did,name,_ in found if name.strip().casefold()==pos]
+        if len(matches)!=1:
+            return None
+        selected[pos]=matches[0]
+    return selected if len(set(selected.values()))==2 else None
+
+
+def start_monitor(state,devices,verified):
+    try:
+        src=active_check()
+    except Exception:
+        raise web.HTTPServiceUnavailable()
+    archive=History()
+    with closing(archive.db):
+        try:
+            bind(archive,src,devices,verified)
+        except ValueError:
+            raise web.HTTPUnprocessableEntity()
+    state.update(source=src,paired=True,message="Reading selected sensors…")
+    state["task"]=asyncio.create_task(monitor(state,devices,src))
 
 
 def create():
@@ -304,18 +339,7 @@ def create():
                 devices={p:state["found"][i][0] for p,i in indices.items()}
             except (IndexError,ValueError,KeyError):
                 raise web.HTTPBadRequest()
-            try:
-                src=active_check()
-            except Exception:
-                raise web.HTTPServiceUnavailable()
-            archive=History()
-            with closing(archive.db):
-                try:
-                    bind(archive,src,devices,data.get("placement")=="yes")
-                except ValueError:
-                    raise web.HTTPUnprocessableEntity()
-            state.update(source=src,paired=True,message="Reading selected sensors…")
-            state["task"]=asyncio.create_task(monitor(state,devices,src))
+            start_monitor(state,devices,data.get("placement")=="yes")
         return web.json_response({"ok":True})
     async def cleanup(app):
         if state.get("task"):

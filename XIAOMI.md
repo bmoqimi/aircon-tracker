@@ -11,6 +11,10 @@
 
 ## Coverage and limits
 
+Europe requests the `xiaomiio` service for `de.api.io.mi.com`. Mainland China uses the library's `mijia` service. A successful phone approval can still leave device discovery returning code 2 when the service does not match. Retrying discovery alone cannot change the approved service.
+
+The optional automatic recording checkbox matches only a single **ceiling** and a single **floor** by name, ignoring case and surrounding spaces. Duplicate or missing names require manual selection. Recording starts with placement unconfirmed and respects any previously saved device assignment.
+
 [Xiaomi gateway help](https://www.mi.com/global/support/article/KA-06856/) explains how to check the Bluetooth gateway connection. Verify history in the mobile app with phone Bluetooth off. That establishes cloud visibility in the app only. Compatibility with the external client is a separate check.
 
 This connector filters discovered devices to Bluetooth sensor_ht models. Only after explicit selection does it request temperature property 4100 and humidity property 4102 through the community user-device-data interface. It accepts scalar numeric readings and one-element numeric arrays with Unix-second timestamps within retention. Unsupported payloads and measurements outside the validated ranges are excluded. Verify displayed values and times against the mobile app before interpreting them. No session IDs, local keys or raw device responses are written to the project.
