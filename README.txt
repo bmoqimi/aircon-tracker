@@ -1,6 +1,6 @@
 ECODAN MONITOR    /    WINDOWS TROUBLESHOOTING
 
-Run Home.cmd from the extracted project directory. The default local dashboard
+Run Home.cmd from the extracted project directory. Both Home.cmd and Start.cmd use the same fixed port. The local dashboard
 is http://127.0.0.1:18793/ and accepts logins only through that loopback host.
 If the port is occupied, check for an existing tracker before running another.
 The earlier migration dashboard on 18792 and original feed on 18791 belong
@@ -28,7 +28,7 @@ is on 18791. This optional migration feed is isolated from native collection.
 Do not reuse the bridge for another account. It reads the last 24 hours only.
 
 Legacy console
-Start.cmd uses port 18789. Choose 1 Demo, 2 Classic, 3 Home or 4 Both.
+Run monitor.py directly for the legacy console on 18789. Choose 1 Demo, 2 Classic, 3 Home or 4 Both.
 The legacy app stores separate 30-day histories in %LOCALAPPDATA%\EcodanMonitor.
 It does not use saved credentials. CSV is in the PC time zone. The separate
 preview.py exposes simulated data on all interfaces on 3000.

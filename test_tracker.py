@@ -9,6 +9,11 @@ from history import History, epoch
 import tracker, collector
 
 class Storage(unittest.TestCase):
+    def test_fixed_address(self):
+        self.assertEqual(tracker.HOST,"127.0.0.1:18793")
+        self.assertIn("Home.cmd",(tracker.BASE/"Start.cmd").read_text())
+        self.assertIn(tracker.HOST,(tracker.BASE/"Home.cmd").read_text())
+
     def test_persistence(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"test.sqlite"

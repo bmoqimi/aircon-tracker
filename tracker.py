@@ -8,7 +8,7 @@ import collector, vault, signin
 from history import History, DAYS
 
 BASE=Path(__file__).resolve().parent
-PORT=int(os.getenv("ECODAN_PORT","18793"))
+PORT=18793
 HOST=f"127.0.0.1:{PORT}"
 TZ=ZoneInfo("Europe/Madrid")
 SERVICES={"Home":"MELCloud Home","Classic":"MELCloud"}
@@ -124,7 +124,21 @@ def create(history,bridge=False,lan=None,restore=True):
         web.post("/login/{name}",login),web.post("/mark",mark),web.get("/data",data),web.get("/history.csv",data)])
     return app
 
+def already_running():
+    import urllib.request
+    import json
+    try:
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://{HOST}/data?from={int(time.time())-10}",timeout=2) as response:
+            result=json.load(response)
+            return isinstance(result,dict) and {"services","source","rows","marks","reports"} <= result.keys()
+    except (OSError,ValueError):
+        return False
+
 if __name__=="__main__":
+    if already_running():
+        print(f"Tracker already running at http://{HOST}/")
+        sys.exit(0)
     lan=os.getenv("ECODAN_LAN")
     if lan and not any(ipaddress.ip_address(lan) in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
         sys.exit("Use a private LAN IPv4 address.")

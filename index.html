@@ -15,6 +15,9 @@ section{padding:24px;border-radius:20px;background:white;margin:16px 0}
 <section><div class=row><h2>Observed episodes · 24h</h2><a id=csv>Export CSV ↓</a></div><div id=summary></div><div id=events></div></section>
 <footer>Times are estimates from cloud samples. A successful read can contain older device data. Check possible defrost against the FTC icon. Freeze protection is separate. A dash means no reading. Flow and return are system values, which may differ from the fan coil. CSV includes up to 30 days.</footer>
 <script>
+if(location.host==='127.0.0.1:18791') location.replace('http://127.0.0.1:18793/')
+</script>
+<script>
 const el=id=>document.getElementById(id), time=t=>new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'})
 let rows=[],hours=6,seq=0
 function plot(){

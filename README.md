@@ -5,7 +5,7 @@ Run a local, read-only Mitsubishi Ecodan tracker on Windows. Use the incident bu
 ## Start
 
 1. Install 64-bit Python 3.12 or newer with Python on PATH. Clone this repo or extract the source ZIP into a writable folder.
-2. Double-click **Home.cmd**. It prepares the virtual environment and starts the tracker. Leave the console open.
+2. Double-click **Home.cmd** or **Start.cmd**. Both use the fixed dashboard port 18793. If the tracker is already running, the launcher leaves it in place. It prepares the virtual environment and starts the tracker. Leave the console open.
 3. Open [the dashboard](http://127.0.0.1:18793/). Use [MELCloud Home](http://127.0.0.1:18793/login/Home) or [Classic](http://127.0.0.1:18793/login/Classic) for the account where the heat pump is registered. Each service expects exactly one air-to-water unit. No equipment is paired or migrated.
 4. Optional Windows Credential Manager storage lets Home.cmd reconnect on later launches. The form saves only after a successful read. To save directly from PowerShell under your normal Windows user, run these lines in the project directory. Substitute your account email. Leave the password out of the command.
 
@@ -34,7 +34,7 @@ For optional automatic start at Windows sign-in, save a verified login and place
 - collector.py uses pymelcloud and aiomelcloudhome. monitor.py supplies the common adapters. Default context polling is 60 seconds after each completed read, with backoff up to 30 minutes. Home also requests separate telemetry every five minutes with a 24-hour initial window and two-hour overlap on subsequent requests.
 - history.py stores service/account/unit-separated polls, reported series and markers in private-data/tracker.sqlite. Default retention is 400 days. Set ECODAN_DAYS to customize it. Reports deduplicate by metric and source timestamp. Repeated context polls are retained as observations, even if the device has not advanced. Avoid committing or sharing the data directory.
 - overview.html plots measurements and derives events from retained polls. Simulation is a separate offline program. See [capabilities](CAPABILITIES.md) and [roadmap](ROADMAP.md).
-- Start.cmd retains the older console application on 18789, including the separately labeled demonstration. Its storage and export rules differ. See [troubleshooting](README.txt).
+- Running monitor.py directly starts the older console application on 18789, including the separately labeled demonstration. Its storage and export rules differ. See [troubleshooting](README.txt).
 
 ## Development checks
 

@@ -12,6 +12,10 @@ This register intentionally omits identifiers, raw payloads and private readings
 | Update interval | About 60 seconds between successful local polls. Device cadence unknown. Unchanged values can be cached or stable. |
 | Classic comparison | Requires a registered unit and successful Classic login. |
 
+## Direct Home collector observation
+
+The first native poll after Windows credential setup included a room target, zone heating strategy, forced hot water flag, power and error state. The unit declared estimated energy consumption and production, with measured capability flags false. The first flow, return and room history requests returned client connection errors. The energy query returned no values. These results do not prove the device lacks those measurements.
+
 ## Client capabilities requiring live validation
 
 The installed aiomelcloudhome 0.3.4 exposes get_actual_telemetry for flow_temperature, return_temperature and room_temperature, plus get_energy_telemetry for consumption. The collector requests these independently. It preserves offset-free times without guessing their timezone. No units are assumed for energy. Energy consumption alone does not measure produced heat.
