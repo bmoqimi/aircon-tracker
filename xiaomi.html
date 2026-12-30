@@ -1,0 +1,64 @@
+<!doctype html><html lang="en"><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Xiaomi Home · Bedroom monitors</title>
+<style>
+:root{color-scheme:light dark}body{max-width:620px;margin:6vh auto;padding:20px;font:16px/1.5 system-ui}h1{letter-spacing:-1px;line-height:1.2}small{opacity:.8}section{border:1px solid #87979975;border-radius:20px;padding:22px;margin-top:22px}button,select{font:inherit;border-radius:10px;border:1px solid #88999988;padding:9px 16px;margin:5px 0;max-width:100%}button{background:#086961;color:white;cursor:pointer}button:disabled{opacity:.5}#status{font-weight:600}img{margin:auto;max-width:100%}a{color:inherit}label{display:block;margin:10px 0}#disconnect{background:transparent;color:inherit}#error{color:#d4723f}</style>
+<a href="http://127.0.0.1:18793/">← Heating dashboard</a>
+<h1>Bedroom monitors</h1>
+<p>Read temperature and humidity from two Bluetooth sensors through Xiaomi Home. This uses the community mijiaAPI client. Xiaomi sign-in may grant wider account access than these readings. The tracker only requests device discovery and sensor history.</p>
+<section><div id=signin><label>Account region <select id=region><option value=de>Europe</option><option value=cn>Mainland China</option></select></label>
+<button id=login>Show Xiaomi sign-in QR</button></div>
+<p id=status role=status>Checking local connection…</p>
+<img id=qr hidden alt="Scan this QR with Xiaomi Home">
+<div id=pair hidden>
+<label>Ceiling / air outlet <select id=ceiling></select></label>
+<label>Floor <select id=floor></select></label>
+<label><input id=placement type=checkbox> Both sensors are now in their intended positions. Start comparing from this time.</label>
+<button id=start>Collect readings</button></div>
+<div id=placed hidden><button id=confirm>Confirm placement from now</button> <button id=stop>Pause comparison</button></div><div id=progress></div><p id=error role=alert></p>
+<button id=disconnect hidden>Disconnect</button></section>
+<p><small>The session stays in the local helper’s memory. Closing this page keeps collection running. Disconnecting stops it. Measurements stay in your private tracker database. Never share the sign-in QR.</small></p>
+<script>
+const $=id=>document.getElementById(id)
+let prior=''
+async function update(){
+ const s=await (await fetch('/status')).json()
+ $('status').textContent=s.message
+ $('signin').hidden=s.busy||s.devices.length>=2
+ $('disconnect').hidden=!s.busy&&!s.devices.length
+ if(s.qr&&$('qr').hidden)$('qr').src='/qr.png?at='+Date.now()
+ if(!s.qr)$('qr').removeAttribute('src')
+ $('qr').hidden=!s.qr
+ $('pair').hidden=s.busy||s.devices.length<2
+ let current=JSON.stringify(s.devices)
+ if(current!==prior){
+  for(let p of ['ceiling','floor']){
+   let select=$(p);select.replaceChildren(new Option('Choose a sensor',''))
+   s.devices.forEach((d,i)=>select.add(new Option(d.name+' · '+d.model,i)))
+   let matches=s.devices.map((d,i)=>d.name.trim().toLowerCase()===p?i:-1).filter(i=>i>=0)
+   if(matches.length===1)select.value=matches[0]
+  }
+  prior=current
+ }
+ $('placed').hidden=!s.paired
+ $('progress').replaceChildren()
+ if(s.paired){
+  $('progress').textContent=s.written+' new values archived'
+  for(let [name,t] of Object.entries(s.readings)){
+   let row=document.createElement('p');row.textContent=name+' · '+(t?new Date(t*1000).toLocaleString():'No samples');$('progress').append(row)
+  }
+ }
+}
+async function post(path,values={}){
+ $('error').textContent=''
+ try{
+  let res=await fetch('/'+path,{method:'POST',body:new URLSearchParams(values)})
+  if(!res.ok)throw Error(res.status===422?'These sensors do not match the saved assignment. Check the names and order.':res.status===503?'Check that the Home tracker has three fresh polls.':'Choose two different sensors or retry.')
+  await update()
+ }catch(e){$('error').textContent=e.message}
+}
+$('confirm').onclick=()=>post('placement',{placement:'yes'})
+$('stop').onclick=()=>post('placement',{placement:'no'})
+$('login').onclick=()=>post('login',{region:$('region').value})
+$('disconnect').onclick=()=>post('disconnect')
+$('start').onclick=()=>{if(!$('ceiling').value||!$('floor').value)return $('error').textContent='Choose both sensors.';post('pair',{ceiling:$('ceiling').value,floor:$('floor').value,placement:$('placement').checked?'yes':'no'})}
+update();setInterval(()=>update().catch(()=>$('status').textContent='Helper unavailable. Run Xiaomi.cmd.'),2000)
+</script></html>

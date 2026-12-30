@@ -22,6 +22,10 @@ Select the correct feed and click **Cold air now** locally when the symptom begi
 
 The top row shows the latest poll and its age. The chart, operating periods and CSV follow the selected time range. Use Madrid as the PC time zone for custom date boundaries. A gap over 105 seconds splits periods. Spans are elapsed poll times, not verified controller run times. Home interval energy is labelled in kWh and may be estimated. A blank chart means no usable series. Raw DefrostMode numbers are not classified as defrost.
 
+## Bedroom sensors
+
+Use [Xiaomi setup](XIAOMI.md) to sign in locally, select two Bluetooth monitors and record the time they were placed. The heating dashboard stays on port 18793. The optional Xiaomi connector has a local setup page on 18794. It never writes to the sensors.
+
 ## Historical data
 
 The Home collector requests [Mitsubishi reports and fault history](BACKFILL.md) and stores [hourly Barcelona weather](WEATHER.md). Automatic review candidates appear separately from **Cold air now** markers. See [the evidence model](EVENT_MODEL.md) for time windows and confidence limits. Report availability and date coverage depend on the account and equipment.

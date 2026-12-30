@@ -10,7 +10,7 @@ from events import GAP, HEAT, WEATHER_AGE, WINDOW, analyze
 from history import ROOT
 
 DB = ROOT / "tracker.sqlite"
-VERSION = 2  # Increase on a change to classification or raw signal semantics.
+VERSION = 3  # Increase on a change to classification or raw signal semantics.
 TABLES = ("polls", "marks", "reports")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS derived_events (
@@ -85,6 +85,10 @@ def _read(db, src, cut):
             "SELECT metric,t,value FROM reports WHERE src=? AND t>=?", (src, since - WEATHER_AGE)
         )
     ]
+    if cut is not None:
+        previous=db.execute("SELECT t,value FROM reports WHERE src=? AND metric='xiaomi_placement_verified' AND t<? ORDER BY t DESC LIMIT 1",(src,since-WEATHER_AGE)).fetchone()
+        if previous:
+            points.append(dict(metric="xiaomi_placement_verified",t=previous[0],value=previous[1]))
     marks = [r[0] for r in db.execute("SELECT t FROM marks WHERE src=? AND t>=?", (src, since))]
     return rows, points, marks
 

@@ -129,12 +129,19 @@ def create(history,bridge=False,lan=None,restore=True):
             for t in marks: w.writerow(["cold air",local(t),t])
             return web.Response(text=buf.getvalue(),content_type="text/csv",headers={"Content-Disposition":"attachment; filename=ecodan.csv"})
         extra={}
+        if "src" in state:
+            marker=history.db.execute("SELECT t,value FROM reports WHERE src=? AND metric='xiaomi_placement_verified' AND t<? ORDER BY t DESC LIMIT 1",(state["src"],start)).fetchone()
+            if marker:
+                extra["placement"]=marker[1]==1
+                extra["placement_time"]=marker[0]
         if req.query.get("analysis")=="1":
             context=[]
             if "src" in state:
                 context=[dict(r) for r in history.db.execute(
                     "SELECT metric,t,value FROM reports WHERE src=? AND coalesce(t,received) BETWEEN ? AND ? AND metric GLOB 'weather_*' AND t IS NOT NULL",
                     (state["src"],start-3600,start-1))]
+            if "placement" in extra:
+                context.append(dict(metric="xiaomi_placement_verified",t=extra["placement_time"],value=int(extra["placement"])))
             extra["analysis"]=await asyncio.to_thread(events.analyze,rows,context+points,marks)
             if restore and req.host==HOST and name in SERVICES and "src" in state:
                 try:

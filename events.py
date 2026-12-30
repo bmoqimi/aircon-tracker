@@ -399,6 +399,11 @@ class _Context:
                 last_error = None
         self.water = {k: _axis(v) for k, v in water.items()}
         self.weather = _axis(weather)
+        self.bedroom = {
+            k:_axis({p["t"]:p["value"] for p in points if p.get("metric")==k
+                     and type(p.get("t")) is int and _num(p.get("value"))})
+            for k in ("xiaomi_placement_verified","xiaomi_ceiling_temperature","xiaomi_floor_temperature")
+        }
         self.errors = _axis(errors)
         self.mode_reports = [
             dict(t=t, kind="Mode report", mode=next(iter(v)) if len(v) == 1 else "Unknown")
@@ -416,6 +421,17 @@ class _Context:
     def enrich(self, record):
         t = record["t"]
         evidence = record["evidence"]
+        last=[]
+        for times,values in self.bedroom.values():
+            i=bisect_right(times,t)-1
+            if i<0:
+                break
+            last.append((times[i],values[i]))
+        if len(last)==3:
+            (start,on),(ct,c),(ft,f)=last
+            if on==1 and min(ct,ft)>=max(start,t-600) and abs(ct-ft)<=120 and -40<=c<=85 and -40<=f<=85:
+                record["bedroom"]=dict(ceiling=c,floor=f,ceiling_t=ct,floor_t=ft,delta=round(c-f,3))
+                evidence.append(f"Outlet {c:g} C, floor {f:g} C, difference {c-f:+.1f} C. Fan state unknown.")
         weather = self.weather_at(t)
         errors = _near(self.errors, t)
         modes = _near(self.mode_axis, t)

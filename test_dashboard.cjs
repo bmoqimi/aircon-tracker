@@ -18,12 +18,13 @@ vm.runInContext(script.split('window.onresize=draw;load()')[0],ctx)
 const t=Math.floor(Date.now()/1000)-10
 ctx.fixture={source:'Home',local:true,start:t-3600,end:t,status:'Cloud read OK',active:true,reports:{},
   rows:['Space heating','Hot water','Space heating'].map((mode,i)=>({t:t-120+60*i,mode,tank:42})),
-  marks:[t-60],points:[{metric:'weather_humidity',t:t-120,value:65},{metric:'error_event',t:t-90,value:1},{metric:'error_code_E4',t:t-90,value:1},{metric:'flow_temperature',t,value:37},{metric:'return_temperature',t,value:34}]}
+  marks:[t-60],points:[{metric:'xiaomi_placement_verified',t:t-180,value:1},{metric:'xiaomi_ceiling_temperature',t:t-90,value:26},{metric:'xiaomi_floor_temperature',t:t-80,value:22},{metric:'weather_humidity',t:t-120,value:65},{metric:'error_event',t:t-90,value:1},{metric:'error_code_E4',t:t-90,value:1},{metric:'flow_temperature',t,value:37},{metric:'return_temperature',t,value:34}]}
 for(const analysis of [undefined,{stats:{dhw_count:1},events:[],incidents:[],daily:[],insights:[]}]){
   ctx.fixture.analysis=analysis
-  for(const group of ['water','delta','energy','air','hz','zone','weather','humidity','wind','rain']){
+  for(const group of ['water','delta','energy','air','hz','zone','weather','humidity','wind','rain','bedroom','bedroomRH','bedroomDelta']){
     elements.group.value=group
     vm.runInContext('data=latest=fixture;render()',ctx)
+    assert.equal(elements.xReadings.lastChild.lastChild.textContent.slice(0,3),'4.0')
     assert.equal(elements.mark.disabled,false)
     assert.match(elements.faults.children[0].textContent,/E4/)
     assert.equal(elements.weather.children[1].lastChild.textContent,'65%')

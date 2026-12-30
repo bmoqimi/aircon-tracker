@@ -1,0 +1,2 @@
+# Optional Windows 11 direct Bluetooth reader. No gateway dependency.
+bleak==3.1.0; sys_platform == "win32"

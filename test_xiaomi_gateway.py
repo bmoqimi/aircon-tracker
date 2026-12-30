@@ -1,0 +1,64 @@
+import time
+import unittest
+from unittest.mock import Mock,patch
+from aiohttp.test_utils import TestClient,TestServer
+from history import History
+import events
+import xiaomi_gateway as x
+
+
+class Gateway(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.h=History(":memory:")
+        self.addCleanup(self.h.db.close)
+
+    def test_device_selection(self):
+        one=dict(did="blt.example",model="miaomiaoce.sensor_ht.t2",name="ceiling")
+        self.assertEqual(len(x.sensors([one,one,dict(one,did="abc"),dict(one,model="fan.test")])),1)
+
+    def test_history(self):
+        c=Mock()
+        t=int(time.time())
+        c._request.return_value=[dict(time=t,value="[22.1]"),dict(time=t-10,value="19"),
+                                  dict(time=t+1,value="32"),dict(time=t,key="4102",value="41")]
+        rows,cursor=x.page(c,"a","floor","temperature",t,t)
+        self.assertEqual(cursor,t-11)
+        self.assertEqual(len(rows),2)
+        self.assertEqual(rows[0]["temperature"],22.1)
+        self.assertEqual(c._request.call_args.args[1]["key"],"4100")
+        c._request.return_value=[dict(time=t,value="unknown")]
+        with self.assertRaises(ValueError):
+            x.page(c,"a","floor","humidity",t,t)
+
+    def test_mapping_locked(self):
+        devices={"ceiling":"a","floor":"b"}
+        x.bind(self.h,"src",devices,False)
+        x.bind(self.h,"src",devices,True)
+        with self.assertRaises(ValueError):
+            x.bind(self.h,"src",{"ceiling":"b","floor":"a"},True)
+
+    def test_no_retroactive_deltas(self):
+        points=[dict(metric="xiaomi_placement_verified",t=1000,value=1),
+                dict(metric="xiaomi_floor_temperature",t=1005,value=20),
+                dict(metric="xiaomi_ceiling_temperature",t=1010,value=26),
+                dict(metric="xiaomi_placement_verified",t=1100,value=0)]
+        result=events.analyze([],points,[999,1015,1180])["incidents"]
+        self.assertNotIn("bedroom",result[0])
+        self.assertEqual(result[1]["bedroom"]["delta"],6)
+        self.assertNotIn("bedroom",result[2])
+
+    async def test_local_only(self):
+        client=TestClient(TestServer(x.create()))
+        await client.start_server()
+        try:
+            self.assertEqual((await client.get("/status")).status,403)
+            headers={"Host":x.HOST}
+            self.assertEqual((await client.post("/login",headers=headers)).status,403)
+            status=await (await client.get("/status",headers=headers)).json()
+            self.assertFalse(status["qr"])
+            self.assertFalse(status["paired"])
+            headers["Origin"]="http://"+x.HOST
+            self.assertEqual((await client.post("/login",headers=headers,data={"region":"invalid"})).status,400)
+            self.assertEqual((await client.post("/pair",headers=headers,data={"ceiling":0,"floor":0})).status,400)
+        finally:
+            await client.close()
