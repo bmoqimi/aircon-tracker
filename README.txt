@@ -17,8 +17,8 @@ No measurements
 Inspect the status, latest poll, device time and API coverage separately.
 No device timestamp means freshness cannot be verified. Avoid inferring
 compressor, fan, valve or protection states from a blank reading. The Home
-telemetry report can take several minutes to populate. A series with no
-explicit time offset is kept in CSV but excluded from the chart.
+telemetry report can take several minutes to populate. ATW chart times use Madrid local time when unzoned.
+Ambiguous times are discarded. See TELEMETRY.md for report diagnostics.
 
 History
 The new tracker uses private-data/tracker.sqlite. A stored feed resumes when
@@ -36,3 +36,11 @@ preview.py exposes simulated data on all interfaces on 3000.
 Clients
 https://github.com/vilppuvuorinen/pymelcloud
 https://github.com/erwindouna/aiomelcloudhome
+
+Upgrades and event history
+A second Home.cmd leaves the current session running. HTML updates on reload.
+Python changes take effect after the next normal stop and launch. To refresh
+the event archive separately, run .venv\Scripts\python.exe event_worker.py --once
+from the project directory. Use --rebuild to recompute after a manual repair.
+Do not start a second collector on another port. If the thermostat observation
+is stale, the study abstains. See THERMOSTAT.md for local disable and override.

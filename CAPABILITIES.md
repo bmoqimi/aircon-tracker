@@ -18,7 +18,9 @@ The first native poll after Windows credential setup included a room target, zon
 
 ## Client capabilities requiring live validation
 
-The installed aiomelcloudhome 0.3.4 exposes get_actual_telemetry for flow_temperature, return_temperature and room_temperature, plus get_energy_telemetry for consumption. The collector requests these independently. It preserves offset-free times without guessing their timezone. No units are assumed for energy. Energy consumption alone does not measure produced heat.
+The signed-in Home water report displayed time-stamped tank, target, flow, return and outdoor readings. A small subset of Hour tooltips was transcribed directly into the matching private archive, with Madrid offsets converted to UTC. The values were not sampled at a common fixed cadence. Some changes were two minutes apart. The chart can repeat or interpolate endpoints. This cannot establish sensor freshness. The Day chart can aggregate values and was excluded.
+
+The Home energy screen labels daily consumption and production as estimated kWh. The two dates reviewed did not establish usable hourly readings. Missing buckets remain missing. The updated collector uses separate ATW water and energy requests through the pinned client. Offline tests verify parsing, timing and deduplication. Live retrieval through this new path still needs verification under the desktop Windows account. See [report details](TELEMETRY.md).
 
 The Home model defines zone setpoints, forced hot water, standby, operating modes, fault state and meter capability flags. The collector checks a limited set of optional fields including pump, valve, compressor, target flow, energy, humidity, controller and firmware. Field names beyond the model are hypotheses. Missing keys remain unknown. Controller generation and outdoor model have not been identified.
 
@@ -31,3 +33,6 @@ The Home ATWUnitControl model offers zone mode and setpoint, heat/cool flow setp
 Mitsubishi's [FTC4 data book, controller menus](https://library.mitsubishielectric.co.uk/pdf/download_full/875#page=35) and [DHW sequence](https://library.mitsubishielectric.co.uk/pdf/download_full/875#page=39) describe hot-water priority and timing restrictions for that generation. Confirm the installed generation before using its documentation. Normal/Eco, tank temperature drop, run and restriction limits, schedule timers, weather compensation curve and legionella schedules need model-specific verification. A selectable heating curve mode does not imply access to the curve itself. Defrost settings are unverified.
 
 No settings changes are recommended from idle readings. First compare several marked incidents against DHW, controller-confirmed defrost and measured water recovery. Evaluate the proposed timing or temperature changes only after confirming the FTC model, available controls and baseline performance.
+
+
+See [settings and evaluation protocol](OPTIMISATION.md) for the full comparison.

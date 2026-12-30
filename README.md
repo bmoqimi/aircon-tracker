@@ -20,7 +20,7 @@ Use EcodanTracker/Classic for the other service. Saving an entry replaces the pr
 
 Select the correct feed and click **Cold air now** locally when the symptom begins. Record the FTC icons and compare the nearby mode, tank and water readings. A hot water period with a rising tank is consistent with hot water priority. An explicit defrost report is stronger evidence than a temperature dip. A missing value cannot rule out defrost. System flow does not establish fan-coil inlet temperature.
 
-The top row shows the latest poll and its age. The chart, operating periods and CSV follow the selected time range. Use Madrid as the PC time zone for custom date boundaries. A gap over 105 seconds splits periods. Spans are elapsed poll times, not verified controller run times. Energy report units need verification. Raw DefrostMode numbers are not classified as defrost.
+The top row shows the latest poll and its age. The chart, operating periods and CSV follow the selected time range. Use Madrid as the PC time zone for custom date boundaries. A gap over 105 seconds splits periods. Spans are elapsed poll times, not verified controller run times. Home interval energy is labelled in kWh and may be estimated. A blank chart means no usable series. Raw DefrostMode numbers are not classified as defrost.
 
 ## Installation options
 
@@ -31,9 +31,11 @@ For optional automatic start at Windows sign-in, save a verified login and place
 ## Architecture and data
 
 - tracker.py serves the local dashboard, sign-in forms, incident timestamps, JSON and CSV. vault.py reads optional per-user Windows credentials.
-- collector.py uses pymelcloud and aiomelcloudhome. monitor.py supplies the common adapters. Default context polling is 60 seconds after each completed read, with backoff up to 30 minutes. Home also requests separate telemetry every five minutes with a 24-hour initial window and two-hour overlap on subsequent requests.
+- collector.py uses pymelcloud and aiomelcloudhome. monitor.py supplies the common adapters. Default context polling is 60 seconds after each completed read, with backoff up to 30 minutes. The [ATW report reader](TELEMETRY.md) requests water about every five minutes and energy about every 30 minutes. Initial collection includes the previous Madrid day.
 - history.py stores service/account/unit-separated polls, reported series and markers in private-data/tracker.sqlite. Default retention is 400 days. Set ECODAN_DAYS to customize it. Reports deduplicate by metric and source timestamp. Repeated context polls are retained as observations, even if the device has not advanced. Avoid committing or sharing the data directory.
-- overview.html plots measurements and derives events from retained polls. Simulation is a separate offline program. See [capabilities](CAPABILITIES.md) and [roadmap](ROADMAP.md).
+- [Event analysis](EVENT_MODEL.md) classifies retained evidence in events.py. The tracker refreshes the derived SQLite archive every five minutes. The dashboard requests a fresh analysis of the selected range. A running older server can show the new page with basic client-side periods until the next normal launch.
+- [Settings evaluation](OPTIMISATION.md) describes how to interpret the 30-minute, 60-minute and 10-degree comparisons. They are never applied.
+- [Thermostat and inlet study](THERMOSTAT.md) covers the optional local observation worker and simulation. The worker has no device write operation. The dashboard shows its status only on loopback. See [capabilities](CAPABILITIES.md) and [roadmap](ROADMAP.md).
 - Running monitor.py directly starts the older console application on 18789, including the separately labeled demonstration. Its storage and export rules differ. See [troubleshooting](README.txt).
 
 ## Development checks
@@ -43,5 +45,7 @@ For optional automatic start at Windows sign-in, save a verified login and place
 .\.venv\Scripts\python.exe check.py
 .\.venv\Scripts\python.exe -m unittest -v
 ~~~
+
+Optional dashboard smoke test with Node.js 20 or newer: `node test_dashboard.cjs`.
 
 Tests use local fixtures and temporary databases. Do not paste credentials, raw account responses or personal identifiers in bug reports.

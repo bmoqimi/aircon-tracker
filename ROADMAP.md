@@ -1,15 +1,13 @@
-# Development roadmap
+# Delivery and verification
 
-## Available
+| Phase | Implemented | Remaining evidence |
+| --- | --- | --- |
+| 1 · Windows | Fixed port 18793, virtual environment, local sign-in and optional Credential Manager recovery. Live Home context verified. LAN and sign-in startup are opt-in. | Reboot and LAN phone checks pending. Classic registration unverified. |
+| 2 · Cloud | Home and Classic adapters, timestamp safeguards, ATW water and combined energy report reader. Home water chart verified separately. | Check automatic report retrieval in a desktop session, controller generation, device cadence and Classic coverage. See [capabilities](CAPABILITIES.md). |
+| 3 · History | SQLite polls, reports, markers, 400-day default retention, CSV, persistent classified events and incremental refresh. | Compare classifications with controller indications during real events. See [event definitions](EVENT_MODEL.md). |
+| 4 · Dashboard | Theme selection, time windows, chart inspection, incident timeline, confidence, daily comparison and statistics. | Missing fields remain blank. Detailed server analysis requires the updated Python process. |
+| 5 · Optimisation | [Controller and API comparison](OPTIMISATION.md), DHW candidate statistics and conditional advice. | Gather complete reheats and incident evidence before any recommendation to change a setting. |
+| 6 · Thermostat | Optional local status adapter, explicit datapoint mapping, passive observations and inlet probe input. | Pending replacement hardware, valve and fan tests, motor board and wiring verification. See [setup](THERMOSTAT.md). |
+| 7 · Prevention | Simulation, delays, hysteresis, recovery, override, emergency disable and decision history. | Calibrate with independent inlet evidence. No physical control exists. |
 
-- Windows bootstrap, read-only local web UI, original Home feed migration, optional saved credentials and opt-in LAN viewing.
-- SQLite poll and report history, CSV, incident markers, time windows, daily comparisons and observed operating periods.
-- Separate Home history requests and Classic adapter. See CAPABILITIES.md for observed versus unverified fields.
-- Offline simulation study with no actuator integration. Run simulation.py against exported CSV. It emits JSON lines and defaults to disabled. The --simulate flag enables hypothetical decisions only. Additional columns required are inlet, inlet_time with UTC offset, fan, heating=1 and independent=1. Use override=1 to suppress decisions. Normal cloud exports lack verified inlet and fan information, so the study abstains. The provisional 28/32 °C and 120-second parameters are for replay only.
-
-## Next evidence
-
-1. Verify native reports, units and timestamps, Classic registration, actual freshness and controller identification. Test Windows sign-in recovery on the deployment PC.
-2. Compare cold-air markers with trusted controller evidence. Add persistent classified episodes, uncertainty, time to recovery, availability and cycling statistics when their signals are reliable. Expand coverage for humidity and produced heat if available.
-3. Identify the replacement thermostat and supported Tuya datapoints after installation. Verify the motor interface, valve behavior and independent fan inhibition before considering equipment control. Evaluate a timestamped inlet probe.
-4. Calibrate on recorded events. Keep simulation separate from physical controls. No equipment changes without explicit approval. Preserve protective functions and hydraulic circulation.
+Keep automatic control disabled. Protect freeze prevention, disinfection and hydraulic circulation. Any future actuator implementation needs separate explicit approval.

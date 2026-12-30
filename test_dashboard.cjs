@@ -1,0 +1,33 @@
+// Offline smoke test of both dashboard responses, without a browser dependency.
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
+const script=[...fs.readFileSync(__dirname+'/overview.html','utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1]
+class Element {
+  constructor(){this.children=[];this.style={};this.clientWidth=340}
+  append(child){this.children.push(child);this.lastChild=child}
+  replaceChildren(...children){this.children=children}
+  get childElementCount(){return this.children.length}
+  getContext(){return new Proxy({},{get:()=>()=>{}})}
+}
+const elements={},getElementById=id=>elements[id]??=new Element()
+getElementById('range').value='1'
+getElementById('group').value='water'
+const ctx=vm.createContext({document:{getElementById,createElement:()=>new Element(),documentElement:{dataset:{}}},
+  location:{search:''},URLSearchParams,localStorage:{},window:{},devicePixelRatio:1,
+  getComputedStyle:()=>({getPropertyValue:()=>''})})
+vm.runInContext(script.split('window.onresize=draw;load()')[0],ctx)
+const t=Math.floor(Date.now()/1000)-10
+ctx.fixture={source:'Home',local:true,start:t-3600,end:t,status:'Cloud read OK',active:true,reports:{},
+  rows:['Space heating','Hot water','Space heating'].map((mode,i)=>({t:t-120+60*i,mode,tank:42})),
+  marks:[t-60],points:[{metric:'flow_temperature',t,value:37},{metric:'return_temperature',t,value:34}]}
+for(const analysis of [undefined,{stats:{dhw_count:1},events:[],incidents:[],daily:[],insights:[]}]){
+  ctx.fixture.analysis=analysis
+  for(const group of ['water','delta','energy','air','hz']){
+    elements.group.value=group
+    vm.runInContext('data=latest=fixture;render()',ctx)
+    assert.equal(elements.mark.disabled,false)
+    assert.match(elements.status.textContent,/Online/)
+    if(group==='delta')assert.match(elements.legend.children[0].lastChild.textContent,/report/)
+    if(group==='energy')assert.match(elements.legend.children[0].lastChild.textContent,/missing/)
+  }
+}
+console.log('Dashboard smoke checks passed')

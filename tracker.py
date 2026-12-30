@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiohttp import web, ClientSession, ClientTimeout
-import collector, vault, signin
+import collector, vault, signin, events, thermostat, event_worker
 from history import History, DAYS
 
 BASE=Path(__file__).resolve().parent
@@ -57,7 +57,18 @@ def create(history,bridge=False,lan=None,restore=True):
                     state["vault"]="Saved to Windows Credential Manager"
                 except Exception: state["vault"]="Windows could not save this login"
         tasks[name]=asyncio.create_task(collector.collect(name,pair,history,state,success))
+    async def archive(path):
+        while True:
+            try:
+                await asyncio.to_thread(event_worker.refresh, path)
+            except Exception:
+                print("Event update delayed. Retrying in five minutes.", flush=True)
+            await asyncio.sleep(300)
+
     async def boot(app):
+        path=history.db.execute("PRAGMA database_list").fetchone()[2]
+        if restore and path:
+            tasks["archive"]=asyncio.create_task(archive(path))
         if bridge or history.db.execute("SELECT 1 FROM polls WHERE src='Live' LIMIT 1").fetchone():
             states["Live"]={"src":"Live","status":"Connecting","reports":{}}
             if bridge: tasks["Live"]=asyncio.create_task(mirror(history,states["Live"]))
@@ -117,7 +128,17 @@ def create(history,bridge=False,lan=None,restore=True):
             for r in points: w.writerow(["report",local(r["t"]),r["t"],r["metric"],r["stamp"],r["value"]])
             for t in marks: w.writerow(["cold air",local(t),t])
             return web.Response(text=buf.getvalue(),content_type="text/csv",headers={"Content-Disposition":"attachment; filename=ecodan.csv"})
-        return web.json_response(dict(source=name,services=list(states),rows=rows,points=points,marks=marks,
+        extra={}
+        if req.query.get("analysis")=="1":
+            extra["analysis"]=await asyncio.to_thread(events.analyze,rows,points,marks)
+            if restore and req.host==HOST and name in SERVICES and "src" in state:
+                try:
+                    snap=await asyncio.to_thread(thermostat.latest)
+                    if snap and snap.get("service")==name:
+                        extra["thermostat"]=snap
+                except Exception:
+                    extra["thermostat_error"]=True
+        return web.json_response(dict(**extra,source=name,services=list(states),rows=rows,points=points,marks=marks,
             status=state.get("status","Choose a service to sign in"),reports=state.get("reports",{}),vault=state.get("vault",""),
             local=req.host==HOST,active=name in tasks and not tasks[name].done(),start=start,end=end))
     app.add_routes([web.get("/",index),web.get("/input.js",js),web.get("/login/{name}",login),
