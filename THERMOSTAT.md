@@ -1,5 +1,18 @@
 # Fan-coil observations and simulation
 
+## Smart Life cloud reader
+
+Start Home.cmd and SmartLife.cmd, then open [Smart Life setup](http://127.0.0.1:18797/). The [Tuya account linking flow](https://www.home-assistant.io/integrations/tuya/) uses the public Home Assistant registration and Tuya Device Sharing SDK. Approval may be labelled Home Assistant and cover more than this tracker reads. Review it in the app. Enter the Smart Life User Code locally, scan with Smart Life, and choose **Check approval**. This works independently of the LAN worker below. No Smart Life password or local key is requested.
+
+The link lives in the reader process. Closing a tab is fine. Restarting the process or account expiry requires relinking. Disconnect clears local state. Use Smart Life to revoke sharing. Discovery lists thermostat candidates, including offline units when the account exposes them. It can return an empty list. After pairing the replacement in Smart Life, stop any previous recording, refresh devices and explicitly choose the new bedroom fan-coil thermostat. Check the reported temperature, target, power, mode and fan setting against the app. Unknown fields stay blank.
+
+Every two minutes the worker reads the selected unit and timestamps the cloud poll in the local Home archive. This is the time the tracker checked Smart Life. An online flag cannot establish when a device measured a temperature. Offline polls omit cached settings. A local fingerprint records changes of the bedroom fan-coil device. No equipment commands or simulation inputs are generated.
+
+### Room planning
+
+room_schedule.py evaluates optional weekly Celsius targets per room in Madrid time. There are no active schedules or automatic controls. A target carries over until the next change, including overnight. Stale and missing measurements suppress the comparison. A future room policy should use a representative occupied-zone sensor, keeping outlet temperature for airflow diagnostics. Compare proposed targets against observed comfort, heating interruptions and equipment cycling before considering control. A fan setting alone cannot confirm airflow.
+
+## Local thermostat worker
 The optional worker records signals from one known local thermostat and a separately timestamped pipe thermometer. It cannot change equipment. It supplies no actuator, no Tuya write path and no automatic start. The model BAC-3000ALW, the individual thermostat's datapoints, the BLDC motor interface, valve behaviour and independent fan operation still require hardware verification. No hardware evidence can be inferred from the automated fixtures.
 
 ## First use

@@ -45,4 +45,20 @@ elements.chart.onpointermove({offsetX:60})
 assert.match(elements.tip.textContent,/Barcelona 11.2/)
 elements.chart.onpointermove({offsetX:300})
 assert.doesNotMatch(elements.tip.textContent,/Barcelona/)
+assert.match(elements.becaStatus.textContent,/No recent Smart Life reports/)
+assert.equal(elements.becaSetup.hidden,false)
+assert.equal(elements.becaReadings.childElementCount,0)
+const beca=(points,local=true)=>{
+  ctx.becaFixture={local,points:points.map(([key,value,time=t])=>({metric:'beca_'+key,value,t:time}))}
+  vm.runInContext('latest=data=becaFixture;showBeca()',ctx)
+  return elements.becaReadings.children.map(tile=>tile.lastChild.textContent)
+}
+const sample=[['online',1],['power',0],['room',22.5],['target',23],['mode_heat',1],['fan_low_speed',1]]
+assert.deepEqual(beca(sample),['Off','22.5°C','23°C','heat','low speed'])
+assert.deepEqual(beca([...sample,['online',0,t+1]]),[])
+assert.match(elements.becaStatus.textContent,/offline/)
+assert.deepEqual(beca([...sample,['online',1,t+1],['room',21,t+1]],false),['—','21°C','—','—','—'])
+assert.equal(elements.becaSetup.hidden,true)
+assert.deepEqual(beca([['online',1,t-290],['power',1,t-290]]),[])
+assert.match(elements.becaStatus.textContent,/overdue/)
 console.log('Dashboard smoke checks passed')

@@ -1,0 +1,66 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
+<title>Smart Life · Bedroom fan coil</title>
+<style>
+:root{color-scheme:light dark}body{max-width:620px;margin:6vh auto;padding:20px;font:16px/1.5 system-ui}h1{letter-spacing:-1px;line-height:1.2}small{opacity:.82}section{border:1px solid #87979975;border-radius:20px;padding:22px;margin-top:22px}button,input,select{font:inherit;border-radius:10px;border:1px solid #88999988;padding:9px 14px;margin:5px 0;max-width:100%;box-sizing:border-box}button{background:#086961;color:white;cursor:pointer}button:disabled{opacity:.5}#message{font-weight:600}img{margin:auto;max-width:100%}a{color:inherit}label{display:block;margin:10px 0}#disconnect,#stop{background:transparent;color:inherit}input{width:100%}
+</style>
+<a href="http://127.0.0.1:18793/">← Heating dashboard</a>
+<h1>Bedroom fan coil</h1>
+<p>Link Smart Life now. You can add the replacement Beca thermostat later. The tracker reads status only and sends no equipment commands.</p>
+<section>
+<form id=login>
+<label for=code><b>Smart Life User Code</b></label>
+<div>On your phone, open Smart Life → Me → Settings → Account and Security → User Code.</div>
+<input id=code required type=password autocomplete=off minlength=4 maxlength=64 placeholder="Paste your User Code here">
+<small>Tuya’s device-sharing approval may show Home Assistant. This tracker uses its public integration ID. Approval may grant access to more devices and actions than this reader uses. Check the permissions on your phone before approving.</small>
+<p><button>Show Smart Life QR</button></p></form>
+<p id=message role=status>Checking connection…</p>
+<div id=scan hidden><img alt="Scan in Smart Life" id=qr><p>In Smart Life, tap + → Scan. Approve on your phone.</p>
+<button id=check>Check approval</button></div>
+<div id=linked hidden>
+<div id=choice hidden><label>Thermostat <select id=device></select></label><button id=select>Record bedroom readings</button></div>
+<button id=refresh>Refresh devices</button>
+<button id=stop hidden>Stop recording</button>
+<p id=last></p></div>
+<button id=disconnect hidden>Disconnect</button>
+</section>
+<p><small>The account connection stays in this reader’s memory until it closes or expires. Closing this tab leaves it running. Disconnect clears the local connection. Revoke sharing separately in Smart Life if needed.</small></p>
+<script>
+const $=id=>document.getElementById(id)
+let busy=false,previous=''
+function draw(s){
+ $('message').textContent=s.message
+ $('login').hidden=s.linked||s.qr
+ $('scan').hidden=!s.qr
+ if(s.qr&&!$('qr').hasAttribute('src'))$('qr').src='/qr.png'
+ if(!s.qr)$('qr').removeAttribute('src')
+ $('linked').hidden=!s.linked
+ $('disconnect').hidden=!s.linked&&!s.qr
+ $('disconnect').textContent=s.qr?'Cancel QR':'Disconnect'
+ $('refresh').hidden=s.selected!==null
+ $('stop').hidden=s.selected===null
+ $('choice').hidden=!s.devices.length||s.selected!==null
+ $('last').textContent=s.last?'Last cloud poll '+new Date(s.last*1000).toLocaleString():''
+ if(previous!==JSON.stringify(s.devices)){
+  previous=JSON.stringify(s.devices)
+  $('device').replaceChildren(new Option('Choose a thermostat',''))
+  s.devices.forEach(([name,category,online],i)=>$('device').add(new Option(name+' · '+category+(online?' · online':' · offline'),i)))
+ }
+}
+async function run(path='status',values={}){
+ if(busy)return
+ busy=true
+ const buttons=document.querySelectorAll('button')
+ buttons.forEach(b=>b.disabled=true)
+ if(path!=='status')$('message').textContent='Checking…'
+ try{
+  const res=await fetch('/'+path,path==='status'?{}:{method:'POST',body:new URLSearchParams(values)})
+  if(!res.ok)throw Error()
+  draw(await res.json())
+ }catch{$('message').textContent='Request failed. Check the local reader and try again.'}
+ finally{busy=false;buttons.forEach(b=>b.disabled=false)}
+}
+$('login').onsubmit=e=>{e.preventDefault();const code=$('code').value.trim();$('code').value='';run('qr',{code})}
+for(const op of ['check','refresh','stop','disconnect'])$(op).onclick=()=>run(op)
+$('select').onclick=()=>{if($('device').value!=='')run('select',{index:$('device').value})}
+run();setInterval(()=>{if(!$('stop').hidden)run()},10000)
+</script></html>

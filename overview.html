@@ -15,6 +15,7 @@ html[data-mode=dark]{color-scheme:dark;--bg:#0e1a20;--paper:#162730;--ink:#ecf7f
 #status{color:#c6f9e6}#status.warn{color:#ffd69c}
 #legend{min-height:28px}#tip{min-height:24px;color:var(--accent);font-weight:600}
 #stats{grid-template-columns:repeat(auto-fit,minmax(148px,1fr))}
+#becaReadings:empty{display:none}#becaReadings b{overflow-wrap:anywhere}
 #stats b{font-size:19px}#links{font-size:13px}#chart{cursor:crosshair}
 #guide{border-left:4px solid var(--accent)}#guide p{margin:8px 0}
 #custom{margin-top:12px}#custom input{margin-bottom:6px}
@@ -30,6 +31,8 @@ html[data-mode=dark]{color-scheme:dark;--bg:#0e1a20;--paper:#162730;--ink:#ecf7f
 <div id=legend></div><canvas id=chart aria-label="Measured history"></canvas><div id=tip class=sub></div><small id=caption></small><div class=stats id=stats></div></section>
 <section><div class=line><h2>Bedroom · Xiaomi Home</h2><a class=btn id=xSetup hidden href="http://127.0.0.1:18794/" target="_blank" rel="noreferrer">Connect sensors ↗</a></div>
 <div class=stats id=xReadings></div><p id=xStatus class=sub></p></section>
+<section><div class=line><h2>Fan coil · BECA thermostat</h2><a class=btn id=becaSetup hidden href="http://127.0.0.1:18797/" target="_blank" rel="noreferrer">Smart Life setup ↗</a></div>
+<p id=becaStatus class=sub></p><div class=stats id=becaReadings></div></section>
 <section><div class=line><h2>Barcelona weather</h2><small>Modelled by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a> · <span id=weatherTime></span></small></div><div class=stats id=weather></div></section>
 <details><summary>Historical reports &amp; errors</summary><div id=historyInfo></div><div class=scroll id=faults></div></details>
 <section><h2>Cold-air markers & operating periods</h2><p class=sub id=diagnosis></p><div id=events class=scroll></div></section>
@@ -165,7 +168,7 @@ function showHistory(points){
  let groups={},codes=new Map()
  for(let p of points){
   if(p.metric.startsWith('error_code_')){let list=codes.get(p.t)||[];list.push(p.metric.slice(11));codes.set(p.t,list)}
-  let kind=p.metric.startsWith('xiaomi_')?'Bedroom sensors':p.metric.startsWith('weather_')?'Weather':p.metric.startsWith('mode_')?'Operating mode':p.metric.startsWith('energy')?'Energy':p.metric.startsWith('error_')?'Fault signals':'Temperature reports'
+  let kind=p.metric.startsWith('beca_')?'BECA thermostat':p.metric.startsWith('xiaomi_')?'Bedroom sensors':p.metric.startsWith('weather_')?'Weather':p.metric.startsWith('mode_')?'Operating mode':p.metric.startsWith('energy')?'Energy':p.metric.startsWith('error_')?'Fault signals':'Temperature reports'
   let item=groups[kind]??={count:0}
   item.count++
   if(p.t){item.first??=p.t;item.last=p.t}
@@ -231,8 +234,36 @@ function showBedroom(){
  tile(container,'Outlet − floor',ok?temp(a.value-b.value):'—')
  $('xStatus').textContent=!verified?'Confirm placement in Xiaomi setup once the ceiling sensor is at the air outlet and the floor sensor is in the bedroom.':ok?'Positive means warmer air at the outlet. This does not confirm fan operation.':'Waiting for temperatures less than 10 minutes old and within 2 minutes of each other.'
 }
+function showBeca(){
+ $('becaSetup').hidden=!data.local
+ const container=$('becaReadings'),status=$('becaStatus'),current=now()
+ container.replaceChildren()
+ const poll=latest.points.findLast(p=>p.metric==='beca_online'&&Number.isInteger(p.t)&&p.t<=current)
+ if(!poll){
+  status.textContent='No recent Smart Life reports.'+(data.local?' Link your account or check the thermostat in Smart Life setup.':'')
+  return
+ }
+ const stamp=' · Smart Life poll '+fmt(poll.t)
+ if(current-poll.t>=300){status.textContent='Update overdue'+stamp;return}
+ if(poll.value!==1){status.textContent=(poll.value===0?'Thermostat offline':'Connection unknown')+stamp;return}
+ const fields=latest.points.filter(p=>p.t===poll.t&&p.metric.startsWith('beca_'))
+ const get=key=>fields.find(p=>p.metric==='beca_'+key)?.value
+ const setting=key=>{
+  const prefix='beca_'+key+'_'
+  const matches=fields.filter(p=>p.metric.startsWith(prefix)&&p.value===1)
+  return matches.length===1?matches[0].metric.slice(prefix.length).replaceAll('_',' '):'—'
+ }
+ status.textContent='Online'+stamp+' · Fan setting does not confirm airflow.'
+ const power=get('power')
+ tile(container,'Power',power===1?'On':power===0?'Off':'—')
+ tile(container,'Thermostat room',measure(get('room'),'°C'))
+ tile(container,'Target',measure(get('target'),'°C'))
+ tile(container,'Mode',setting('mode'))
+ tile(container,'Fan setting',setting('fan'))
+}
 function render(){
  showBedroom()
+ showBeca()
  showHistory(data.points)
  let {rows,marks,points,analysis:a,thermostat:fan}=data,r=latest.rows.at(-1)||{},age=now()-r.t
  let live=latest.active&&age>=0&&age<=105&&latest.status==='Cloud read OK'
