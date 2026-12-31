@@ -25,6 +25,10 @@ for(const analysis of [undefined,{stats:{dhw_count:1},events:[],incidents:[],dai
     elements.group.value=group
     vm.runInContext('data=latest=fixture;render()',ctx)
     assert.equal(elements.xReadings.lastChild.lastChild.textContent.slice(0,3),'4.0')
+    assert.deepEqual(elements.xReadings.children.map(c=>c.children[0].textContent),['heater','further','sensor bedroom','heater − further'])
+    assert.match(elements.xReadings.children[2].lastChild.textContent,/No readings/)
+    assert.equal(elements.metrics.children[0].children[1].textContent,'37.0°')
+    assert.equal(elements.airSensors.children[1].children[1].textContent,'—')
     assert.equal(elements.mark.disabled,false)
     assert.match(elements.faults.children[0].textContent,/E4/)
     assert.equal(elements.weather.children[1].lastChild.textContent,'65%')
@@ -36,6 +40,15 @@ for(const analysis of [undefined,{stats:{dhw_count:1},events:[],incidents:[],dai
 }
 assert.equal(vm.runInContext('JSON.stringify(weatherIntervals([[3600,12],[10800,16]],4500,11200))',ctx),
   '[[4500,7200,12,3600],[10800,11200,16,10800]]')
+ctx.sensorPoints=[{metric:'beca_online',value:1,t},{metric:'beca_room',value:21.5,t},{metric:'weather_temperature',value:11.2,t:t-3800}]
+vm.runInContext('latest={points:sensorPoints};temperatures({t:fixture.end,outdoor:14})',ctx)
+assert.equal(elements.airSensors.children[1].children[1].textContent,'21.5°')
+assert.equal(elements.airSensors.children[2].children[1].textContent,'14.0°')
+assert.match(elements.airSensors.children[3].lastChild.textContent,/Estimate.*stale/)
+ctx.sensorPoints[0].value=0
+vm.runInContext('temperatures({})',ctx)
+assert.equal(elements.airSensors.children[1].lastChild.textContent,'Thermostat offline')
+assert.match(vm.runInContext("evidenceText(['Outlet 31 C, floor 23 C'])",ctx),/^heater 31 C, further 23 C/)
 ctx.historyWindow={...ctx.fixture,start:t-86400,points:[{metric:'weather_temperature',t:t-5400,value:11.2}]}
 elements.group.value='weather'
 vm.runInContext('latest=historyWindow;data={...fixture,points:[]};render()',ctx)

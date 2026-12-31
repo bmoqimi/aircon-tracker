@@ -20,6 +20,16 @@ html[data-mode=dark]{color-scheme:dark;--bg:#0e1a20;--paper:#162730;--ink:#ecf7f
 #guide{border-left:4px solid var(--accent)}#guide p{margin:8px 0}
 #custom{margin-top:12px}#custom input{margin-bottom:6px}
 @media(max-width:500px){#stats{grid-template-columns:repeat(2,1fr)}#legend{gap:7px}#metrics{gap:8px}.hero .line small{max-width:48%}#mark{padding:9px}#source{max-width:155px}}
+#overview>.hero{padding-block:18px}#mode{font-size:30px}
+#bedroom h3{margin:16px 0 6px;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:var(--accent)}
+#bedroom a{font-size:13px}#bedroom .stats,#bedroom #metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin:0;padding:0;border:0;gap:8px}
+#bedroom .stats>div,#bedroom #metrics>div{border-radius:11px;background:var(--bg);padding:11px 15px;overflow-wrap:anywhere}
+#bedroom small{display:block}#bedroom div>div>small:first-child{font-weight:600;color:var(--ink);font-size:14px}
+#bedroom b{font-size:24px;letter-spacing:-.6px}
+#bedroom #xReadings>div:last-child{background:color-mix(in srgb,var(--accent) 10%,var(--paper));color:var(--accent)}
+#bedroom .delayed{text-decoration:underline dotted;text-underline-offset:3px}
+#xStatus,#targets{margin:8px 0 0}
+@media(max-width:700px){#bedroom .stats,#bedroom #metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#bedroom .stats>div,#bedroom #metrics>div{padding:10px}#bedroom small{font-size:12px}}
 </style>
 <link rel="stylesheet" href="/portal.css">
 <nav class="portal" aria-label="Portal">
@@ -32,14 +42,20 @@ html[data-mode=dark]{color-scheme:dark;--bg:#0e1a20;--paper:#162730;--ink:#ecf7f
 <main id=overview>
 <header><b><strong>◉</strong> Ecodan &nbsp; <small>Barcelona · Read only</small></b><nav><select id=source aria-label="Source"></select><select id=theme aria-label="Theme"><option>System</option><option>Dark</option><option>Light</option></select><span id=links hidden></span></nav></header>
 <section class=hero><div class=line><small id=status>Connecting</small><button id=mark hidden disabled>❄ &nbsp; Cold air now</button></div>
-<h1 id=mode>Waiting for readings</h1><small id=fresh></small><div id=metrics></div><div id=feedback role=status></div></section>
-<section><div class=line><h2>Measurements</h2><nav><select id=group aria-label="Measurement"><option value=water>Water</option><option value=air>Room & outdoor</option><option value=delta>Flow − return</option><option value=hz>Compressor</option><option value=energy>Energy report</option><option value=bedroom>Bedroom temperatures</option><option value=bedroomRH>Bedroom humidity</option><option value=bedroomDelta>Outlet − floor</option><option value=zone>Zone 1 water</option><option value=weather>Weather & dew point</option><option value=humidity>Humidity</option><option value=wind>Wind</option><option value=rain>Precipitation</option></select>
+<h1 id=mode>Waiting for readings</h1><small id=fresh></small><div id=feedback role=status></div></section>
+<section id=bedroom aria-labelledby=temperatureTitle>
+<div class=line><h2 id=temperatureTitle>Temperature sensors</h2><small>Latest readings · °C · Barcelona time</small></div>
+<div class=line><h3>Xiaomi Home</h3><a id=xSetup hidden href="/xiaomi/">Manage sensors</a></div>
+<div class=stats id=xReadings></div><p id=xStatus class=sub></p>
+<h3>Room and outdoor air</h3><div class=stats id=airSensors></div>
+<h3>Heating water</h3><div id=metrics></div>
+<small id=targets></small>
+</section>
+<section><div class=line><h2>Measurements</h2><nav><select id=group aria-label="Measurement"><option value=water>Water</option><option value=air>Room & outdoor</option><option value=delta>Flow − return</option><option value=hz>Compressor</option><option value=energy>Energy report</option><option value=bedroom>Bedroom temperatures</option><option value=bedroomRH>Bedroom humidity</option><option value=bedroomDelta>heater − further</option><option value=zone>Zone 1 water</option><option value=weather>Weather & dew point</option><option value=humidity>Humidity</option><option value=wind>Wind</option><option value=rain>Precipitation</option></select>
 <select id=range aria-label="Time range"><option value=1 selected>1 hour</option><option value=6>6 hours</option><option value=24>24 hours</option><option value=168>7 days</option><option value=720>30 days</option><option value=0>Custom</option></select>
 <a id=csv class=btn>CSV ↓</a></nav></div>
 <div id=custom hidden><label>From <input id=from type=date></label> <label>Through <input id=to type=date></label> <button id=apply>Apply</button> <small>PC dates</small></div>
 <div id=legend></div><canvas id=chart aria-label="Measured history"></canvas><div id=tip class=sub></div><small id=caption></small><div class=stats id=stats></div></section>
-<section id=bedroom><div class=line><h2>Bedroom · Xiaomi Home</h2><a class=btn id=xSetup hidden href="/xiaomi/">Connect sensors</a></div>
-<div class=stats id=xReadings></div><p id=xStatus class=sub></p></section>
 <section id=fan-coil><div class=line><h2>Fan coil · BECA thermostat</h2><a class=btn id=becaSetup hidden href="/smartlife/">Smart Life setup</a></div>
 <p id=becaStatus class=sub></p><div class=stats id=becaReadings></div></section>
 <section><div class=line><h2>Barcelona weather</h2><small>Modelled by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a> · <span id=weatherTime></span></small></div><div class=stats id=weather></div></section>
@@ -86,7 +102,7 @@ function draw(){
  const c=$('chart'),w=c.clientWidth,h=265,d=devicePixelRatio,ctx=c.getContext('2d')
  c.width=w*d;c.height=h*d;ctx.scale(d,d)
  let {rows,points,marks,start,end}=data,group=$('group').value
- const names={xiaomi_ceiling_temperature:'Air outlet',xiaomi_floor_temperature:'Floor',xiaomi_ceiling_humidity:'Outlet RH',xiaomi_floor_humidity:'Floor RH',bedroomDelta:'Outlet − floor',zoneFlow:'Zone 1 flow',zoneReturn:'Zone 1 return',weather_temperature:'Barcelona',weather_dew_point:'Dew point',weather_humidity:'Humidity',weather_wind:'Wind',weather_precipitation:'Precipitation',tank:'Tank',target:'Tank target',flow:'Flow',return_water:'Return',outdoor:'Outdoor',room:'Zone 1',room_target:'Room target',delta:'Flow − return',hz:'Frequency',energy:'Electrical input',energy_produced:'Thermal output',compressor:'Running (1/0)'}
+ const names={xiaomi_ceiling_temperature:'heater',xiaomi_floor_temperature:'further',xiaomi_ceiling_humidity:'heater RH',xiaomi_floor_humidity:'further RH',bedroomDelta:'heater − further',bedroomApprox:'heater − further (approximate)',zoneFlow:'Zone 1 flow',zoneReturn:'Zone 1 return',weather_temperature:'Barcelona',weather_dew_point:'Dew point',weather_humidity:'Humidity',weather_wind:'Wind',weather_precipitation:'Precipitation',tank:'Tank',target:'Tank target',flow:'Flow',return_water:'Return',outdoor:'Outdoor',room:'Zone 1',room_target:'Room target',delta:'Flow − return',hz:'Frequency',energy:'Electrical input',energy_produced:'Thermal output',compressor:'Running (1/0)'}
  const colors=['#8c76e8','#8599a5','#ea8844','#19b396','#4296da']
  const keys={bedroom:['xiaomi_ceiling_temperature','xiaomi_floor_temperature'],bedroomRH:['xiaomi_ceiling_humidity','xiaomi_floor_humidity'],bedroomDelta:['bedroomDelta','bedroomApprox'],zone:['zoneFlow','zoneReturn'],weather:['weather_temperature','weather_dew_point','outdoor'],humidity:['weather_humidity'],wind:['weather_wind'],rain:['weather_precipitation'],water:['tank','target','flow','return_water'],air:['outdoor','room','room_target'],delta:['delta'],hz:rows.some(r=>Number.isFinite(r.hz))?['hz']:['compressor'],energy:['energy','energy_produced']}[group]
  let lines=keys.map(k=>rows.map(r=>[r.t,k==='delta'&&Number.isFinite(r.flow)&&Number.isFinite(r.return_water)?r.flow-r.return_water:k==='compressor'&&typeof r[k]==='boolean'?+r[k]:r[k]]).filter(x=>Number.isFinite(x[1])))
@@ -221,10 +237,10 @@ function nearby(t,points){
  const w=cityAt(points,t),near=points.filter(p=>p.t&&Math.abs(t-p.t)<=600)
  const flow=near.filter(p=>p.metric==='flow_temperature').map(p=>p.value)
  const errors=near.filter(p=>p.metric==='error_event')
- return [paired?'Outlet minus floor '+temp(high.value-low.value):'',w.t?'Barcelona '+temp(w.temperature)+' · '+measure(w.humidity,'%'):'',flow.length?'Lowest nearby flow '+temp(Math.min(...flow)):'',errors.length?'Fault within 10 min':''].filter(Boolean).join(' · ')
+ return [paired?'heater minus further '+temp(high.value-low.value):'',w.t?'Barcelona '+temp(w.temperature)+' · '+measure(w.humidity,'%'):'',flow.length?'Lowest nearby flow '+temp(Math.min(...flow)):'',errors.length?'Fault within 10 min':''].filter(Boolean).join(' · ')
 }
 function pairTimes(a,b){
- return 'Outlet '+fmt(a.t)+' / floor '+fmt(b.t)+' / '+Math.abs(a.t-b.t)+' s apart'
+ return 'heater '+fmt(a.t)+' / further '+fmt(b.t)+' / '+Math.abs(a.t-b.t)+' s apart'
 }
 function bedroomPairs(points,prior){
  const pairs=[]
@@ -264,16 +280,19 @@ function showBedroom(){
   const get=field=>pts.findLast(p=>p.metric==='xiaomi_'+side+'_'+field)
   const t=get('temperature'),rh=get('humidity')
   readings.push(t)
-  tile(container,side==='ceiling'?'Air outlet':'Floor',temp(t?.value))
+  tile(container,side==='ceiling'?'heater':'further',temp(t?.value))
   block(container.lastChild,'small',t?fmt(t.t)+(now()-t.t>600?' · stale':''):'No temperature')
   block(container.lastChild,'small',rh?measure(rh.value,'% RH')+' · '+fmt(rh.t)+(now()-rh.t>600?' · stale':''):'No humidity')
  }
+ const extra=pts.findLast(p=>p.metric==='xiaomi_bedroom_temperature')
+ tile(container,'sensor bedroom',temp(extra?.value))
+ block(container.lastChild,'small',extra?fmt(extra.t)+(now()-extra.t>600?' · stale':''):'No readings · unpaired')
  let [a,b]=readings
  const comparable=verified&&a&&b&&Number.isFinite(a.value)&&Number.isFinite(b.value)&&Math.min(a.t,b.t)>=(confirmed?.t||0)
  const age=comparable?now()-Math.min(a.t,b.t):Infinity,skew=comparable?Math.abs(a.t-b.t):Infinity
  const strict=age<=600&&skew<=120,approx=!strict&&age<=1200&&skew<=600
- tile(container,approx?'Outlet - floor (approximate)':'Outlet - floor',strict||approx?temp(a.value-b.value):'-')
- $('xStatus').textContent=!verified?'Confirm placement in Xiaomi setup once the ceiling sensor is at the air outlet and the floor sensor is in the bedroom.':
+ tile(container,approx?'heater − further (approximate)':'heater − further',strict||approx?temp(a.value-b.value):'-')
+ $('xStatus').textContent=!verified?'Confirm placement in Xiaomi setup once heater is at the outlet and further is at the reference position.':
   strict||approx?(approx?'Approximate comparison only. '+(age>600?'Older reading is stale. ':''):'')+pairTimes(a,b)+'. Positive means warmer air at the outlet. This does not confirm fan operation.':
   comparable&&age>1200?'No current comparison. At least one temperature is over 20 minutes old.':
   'Waiting for two readings within 10 minutes of each other. Diagnostics require readings within 2 minutes.'
@@ -350,6 +369,38 @@ function showMonitor(){
   block(info,'p',name+' · '+(m[key]||'Not checked'))
  }
 }
+function evidenceText(lines){
+ return lines.map(line=>line.replace(/^Outlet (.+?) C, floor /,'heater $1 C, further ')).join(' ')
+}
+function temperatures(r,fan){
+ const current=now(),air=$('airSensors'),water=$('metrics')
+ air.replaceChildren();water.replaceChildren()
+ const point=k=>latest.points.findLast(p=>p.metric===k&&p.t>0&&p.t<=current&&Number.isFinite(p.value))
+ function reading(parent,name,value,t,limit,detail,missing='No reading'){
+  const ok=Number.isFinite(value)&&t>0&&t<=current
+  tile(parent,name,ok?temp(value):'—')
+  const stale=ok&&current-t>=limit
+  block(parent.lastChild,'small',ok?detail+' · '+fmt(t,false)+(stale?' · stale':''):missing,stale?'delayed':'')
+ }
+ function pump(parent,key,metric,name){
+  const report=point(metric)
+  const poll=Number.isFinite(r[key])&&r.t<=current&&(!report||r.t>=report.t)
+  reading(parent,name,poll?r[key]:report?.value,poll?r.t:report?.t,poll?106:900,poll?'Poll':'Report')
+ }
+ pump(air,'room','room_temperature','Zone 1')
+ const online=point('beca_online'),room=point('beca_room')
+ const smart=online?.value===1&&room?.t===online.t
+ const local=!online&&Number.isFinite(fan?.room)&&fan?.online!==false
+ reading(air,'BECA room',smart?room.value:local?fan.room:null,smart?online.t:fan?.t,300,'BECA',online?.value===0?'Thermostat offline':'No recent reading')
+ pump(air,'outdoor','outdoor_temperature','Outdoor · Ecodan')
+ const weather=point('weather_temperature')
+ reading(air,'Barcelona',weather?.value,weather?.t,3600,'Estimate')
+ pump(water,'flow','flow_temperature','Flow')
+ pump(water,'return_water','return_temperature','Return')
+ pump(water,'tank','tank_water_temperature','Hot water tank')
+ reading(water,'Fan coil inlet',fan?.inlet,fan?.inlet_time,300,'Probe','No probe reading')
+ $('targets').textContent='Targets · Tank '+temp(r.target)+' / Zone 1 '+temp(r.room_target)
+}
 function render(){
  showMonitor()
  showBedroom()
@@ -363,12 +414,7 @@ function render(){
  $('mode').textContent=(!live&&r.t?'Last known · ':'')+(r.mode||'Waiting for readings')
  let stamp=/([+-]\d\d:\d\d|Z)$/.test(r.device_time)?Date.parse(r.device_time)/1000:NaN
  $('fresh').textContent=r.t?'Poll '+fmt(r.t)+' · '+duration(age)+' ago · Device time '+(r.device_time||'unknown')+(Number.isFinite(stamp)&&(now()-stamp>105||stamp>now()+30)?' (stale or clock mismatch)':'')+' · Mode observed for '+duration(last.seconds):''
- $('metrics').replaceChildren()
- for(let [key,name] of Object.entries({tank:'Tank',target:'Tank target',flow:'Flow',return_water:'Return',room:'Zone 1',room_target:'Zone target',outdoor:'Outdoor'})){
-  let report=latest.points.findLast(p=>p.t&&p.metric===({flow:'flow_temperature',return_water:'return_temperature'}[key]))
-  tile($('metrics'),name,temp(r[key]??report?.value))
-  if(r[key]==null&&report)block($('metrics').lastChild,'small','Report · '+fmt(report.t))
- }
+ temperatures(r,fan)
  $('mark').hidden=!data.local;$('mark').disabled=!r.t||!latest.active
  periods=segments(rows)
  let raw=periods.slice()
@@ -405,12 +451,12 @@ function render(){
  $('diagnosis').textContent='¹ Counts reflect detected periods only. Availability compares heating time with heating plus interruptions. A pause can include satisfied demand. Gaps over 105 seconds split periods. A dash means insufficient evidence.'
  function event(title,detail){let b=block(stream,'div','','item');block(b,'b',title);block(b,'div',detail,'sub')}
  if(a){
-  for(let i of (a.candidates||[]).slice(-100).reverse())event(fmt(i.t)+' · Review · '+i.cause,i.evidence.join(' '))
-  for(let i of a.incidents)event(fmt(i.t)+' · Cold air · '+i.cause+' ('+i.confidence+')',i.evidence.join(' '))
+  for(let i of (a.candidates||[]).slice(-100).reverse())event(fmt(i.t)+' · Review · '+i.cause,evidenceText(i.evidence))
+  for(let i of a.incidents)event(fmt(i.t)+' · Cold air · '+i.cause+' ('+i.confidence+')',evidenceText(i.evidence))
   for(let e of a.events.slice(-250).reverse()){
    let triple=k=>[e.before,e.during,e.after].map(x=>temp(x?.[k])).join(' / ')
    event(fmt(e.start)+' – '+fmt(e.end)+' · '+e.kind+' · '+duration(e.duration_s)+' · '+e.confidence,
-    e.evidence.join(' ')+' Before / mean / after · '+['tank','flow','return_water','outdoor'].map(k=>k.replace('_water','')+' '+triple(k)).join(' · ')+(e.recovery_s!=null?' · Heating resumed in '+duration(e.recovery_s):''))
+    evidenceText(e.evidence)+' Before / mean / after · '+['tank','flow','return_water','outdoor'].map(k=>k.replace('_water','')+' '+triple(k)).join(' · ')+(e.recovery_s!=null?' · Heating resumed in '+duration(e.recovery_s):''))
   }
  }else{
   for(let e of periods.filter(x=>x.mode==='Heating interruption').slice(-100).reverse())event(fmt(e.first.t)+' · Review · Heating pause','Cold air unverified. '+nearby(e.first.t,points))

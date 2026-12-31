@@ -128,6 +128,11 @@ class Gateway(unittest.IsolatedAsyncioTestCase):
         self.h.db.execute("UPDATE bedroom_reversed SET digest='other'")
         self.assertEqual(keys("src"),keys("other"))
 
+    def test_updated_names(self):
+        items=[("a","heater","ht"),("b","further","ht"),("c","sensor bedroom","ht")]
+        self.assertEqual(x.named_pair(items),{"ceiling":"a","floor":"b"})
+        self.assertIsNone(x.named_pair(items+[("d","heater","ht")]))
+
     def test_mapping_locked(self):
         devices={"ceiling":"a","floor":"b"}
         x.bind(self.h,"src",devices,False)

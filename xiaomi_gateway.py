@@ -333,7 +333,7 @@ async def authenticate(state,region):
 def named_pair(found):
     selected={}
     for pos in bedroom.POSITIONS:
-        matches=[did for did,name,_ in found if name.strip().casefold()==pos]
+        matches=[did for did,name,_ in found if name.strip().casefold() in (pos,{"ceiling":"heater","floor":"further"}[pos])]
         if len(matches)!=1:
             return None
         selected[pos]=matches[0]

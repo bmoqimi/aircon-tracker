@@ -5,15 +5,15 @@
 <h1>Bedroom monitors</h1>
 <p>Read temperature and humidity from two Bluetooth sensors through Xiaomi Home. This uses the community mijiaAPI client. Xiaomi sign-in may grant wider account access than these readings. The tracker only requests device discovery and sensor history.</p>
 <section><p>Open <b>Xiaomi Home</b> on your phone and sign in to the account that shows both sensors. Use the app’s <b>Scan</b> option. Avoid the phone camera and browser.</p><div id=signin><label>Account region <select id=region><option value=de>Europe</option><option value=cn>Mainland China</option></select></label>
-<label><input id=autoPair type=checkbox> Start recording automatically if exactly one sensor named ceiling and one named floor are found. Keeps the saved placement status for the same pair.</label>
+<label><input id=autoPair type=checkbox> Start recording automatically if exactly one sensor named heater and one named further are found. Keeps the saved placement status for the same pair.</label>
 <label><input id=remember type=checkbox style="width:auto"> Remember this connection and selected devices on this PC. Windows protects the saved session for your user account.</label>
 <button id=login>Show Xiaomi sign-in QR</button></div>
 <p id=status role=status>Checking local connection…</p>
 <img id=qr hidden alt="Scan this QR with Xiaomi Home">
 <button id=discover hidden>Retry discovery</button>
 <div id=pair hidden>
-<label>Ceiling / air outlet <select id=ceiling></select></label>
-<label>Floor <select id=floor></select></label>
+<label>heater / air outlet <select id=ceiling></select></label>
+<label>further / reference <select id=floor></select></label>
 <label><input id=placement type=checkbox> Both sensors are now in their intended positions. Start comparing from this time.</label>
 <button id=start>Collect readings</button></div>
 <div id=placed hidden><button id=confirm>Confirm placement from now</button> <button id=stop>Pause comparison</button></div><div id=progress></div><p id=error role=alert></p>
@@ -40,7 +40,7 @@ async function update(){
   for(let p of ['ceiling','floor']){
    let select=$(p);select.replaceChildren(new Option('Choose a sensor',''))
    s.devices.forEach((d,i)=>select.add(new Option(d.name+' · '+d.model,i)))
-   let matches=s.devices.map((d,i)=>d.name.trim().toLowerCase()===p?i:-1).filter(i=>i>=0)
+   let matches=s.devices.map((d,i)=>d.name.trim().toLowerCase()===({ceiling:'heater',floor:'further'})[p]?i:-1).filter(i=>i>=0)
    if(matches.length===1)select.value=matches[0]
   }
   prior=current
@@ -51,7 +51,7 @@ async function update(){
   $('progress').textContent=s.written+' new values archived'
   if(!s.physical_positions)return // Legacy status timestamps use the archived names.
   for(let [name,t] of Object.entries(s.readings)){
-   let row=document.createElement('p');row.textContent=name+' · '+(t?new Date(t*1000).toLocaleString():'No samples');$('progress').append(row)
+   let row=document.createElement('p');row.textContent=name.replace(/^ceiling /,'heater ').replace(/^floor /,'further ')+' · '+(t?new Date(t*1000).toLocaleString():'No samples');$('progress').append(row)
   }
  }
 }
