@@ -30,32 +30,38 @@
 <h2>Draught protection</h2>
 <p id=guardState role=status>Checking status.</p>
 <div id=controls hidden>
-<p>For BAC-3000ALW only. Confirm compatibility with your installer. Use heating with a fixed fan speed and a target above room temperature. The room must be at least 19 &deg;C.</p>
-<p>The test and automatic shutdown turn off the whole thermostat. Heating may stay off indefinitely. The tracker cannot restart it. Only proceed while present and able to restore heat.</p>
-<p>After a successful test, verify that airflow stopped and manually restart with the same settings. Arming allows one shutdown in the next 8 hours, even if you close this tab. The rule uses falling outlet temperatures during idle or hot water. It cannot measure airflow.</p>
-<button id=test-off>Test now &mdash; switch off</button>
+<p id=forecast></p>
+<p>For BAC-3000ALW only. Confirm compatibility, manual heating, a fixed fan speed and fan control 00 with the installer. Room temperature must be at least 20 &deg;C with a higher target.</p>
+<p>The tracker only lowers the target, never below 19 &deg;C. It sends no power commands. A manual shutdown or a settings change cancels recovery. Check the target when you next switch on.</p>
+<p>Stay present for the two-minute test. Confirm the fan stops and resumes when the original target returns. Arming permits one pause in eight hours. Recovery uses outlet warmth or sustained heating and past warm-up times. It starts restoring by minute 25. An outage can delay restoration beyond 30 minutes.</p>
+<button id=test-pause>Test a two-minute pause</button>
 <button id=arm>Arm once for 8 hours</button>
 <button id=disarm>Disable and clear test</button>
 </div></section>
 <script>
 const $=id=>document.getElementById(id)
 let permit='',unit=''
-for(const op of ['test-off','arm'])$(op).onclick=()=>{
- const question=op==='test-off'?'Installer confirmed BAC-3000ALW compatibility and safe loss of heat. Switch off now?':'I verified that the fan stopped and manually restarted the same unit. Allow one automatic shutdown within 8 hours?'
+for(const op of ['test-pause','arm'])$(op).onclick=()=>{
+ const question=op==='test-pause'?'BAC-3000ALW and fan control 00 verified. Lower the target for two minutes?':'I verified that the fan stopped and resumed automatically. Allow one temporary target change within 8 hours?'
  if(confirm(unit+' / '+question))run(op,{nonce:permit,confirm:'BAC-3000ALW'})
 }
 $('disarm').onclick=()=>run('disarm')
 let busy=false,previous=''
 function draw(s){
- const g=s.protection
+ const g=s.protection?.policy==='target'?s.protection:null
+ const due=g?.restore_at
+ const w=g?.warmup
+ $('forecast').textContent=w?.cycles?'Warm outlet in '+w.warm+' of '+w.cycles+' cold starts.'+(w.delay?' Estimated wait after heating starts '+Math.ceil(w.delay/60)+' min.':' Waiting for more data.'):''
+ $('disarm').textContent=due?'Restore target now and disable':'Disable and clear test'
+ $('stop').title=$('disconnect').title=due?'Recovery pending. Restore the target first.':''
  $('controls').hidden=!g
  unit=s.devices[s.selected]?.[0]||''
  permit=g?.nonce||''
- $('guardState').textContent=g?unit+' / '+g.message+(g.until?' Expires '+new Date(g.until*1000).toLocaleString():''):
-  ('protection' in s?'Disabled. Select a thermostat to begin.':'Restart the tracker at your next Windows sign-in to load protection.')
- $('test-off').hidden=!!g?.tested
- $('arm').hidden=!g?.tested||!!g.until
- $('disarm').hidden=!g?.tested
+ $('guardState').textContent=g?unit+' / '+g.message+(due?' Restore by '+new Date(due*1000).toLocaleTimeString()+' if connected.':'')+(g.until?' Expires '+new Date(g.until*1000).toLocaleString():''):
+  ('protection' in s&&!s.protection?'Disabled. Select a thermostat to begin.':'Restart the tracker at your next Windows sign-in to load protection.')
+ $('test-pause').hidden=!!due||!!g?.tested
+ $('arm').hidden=!!due||!g?.tested||!!g.until
+ $('disarm').hidden=!due&&!g?.tested
  $('storage').textContent=s.storage||''
  $('message').textContent=s.message
  $('login').hidden=s.linked||s.qr
@@ -89,7 +95,7 @@ async function run(path='status',values={}){
  finally{busy=false;buttons.forEach(b=>b.disabled=false)}
 }
 $('login').onsubmit=e=>{e.preventDefault();const code=$('code').value.trim();$('code').value='';run('qr',{code,remember:$('remember').checked?'yes':'no'})}
-for(const op of ['check','refresh','stop','disconnect'])$(op).onclick=()=>run(op)
+for(const op of ['check','refresh','stop','disconnect'])$(op).onclick=()=>{if(!$(op).title||confirm('This cancels target recovery. You will need to check the target manually. Continue?'))run(op)}
 $('select').onclick=()=>{if($('device').value!=='')run('select',{index:$('device').value})}
 run();setInterval(()=>{if(!$('linked').hidden)run()},10000)
 </script></html>

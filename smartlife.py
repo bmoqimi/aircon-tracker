@@ -103,29 +103,48 @@ def record(history, source, key, values, t):
 
 async def poll(state, key, source):
     schema = {}
+    wake = state["wake"] = asyncio.Event()
     protection = state["protection"] = Guard(key,source)
     lock = state.setdefault("control_lock", asyncio.Lock())
     while True:
         async with lock:
             try:
+                pending = bool(protection.plan)
+                if pending:
+                    # Restoring a saved target must not depend on MELCloud or recording.
+                    await asyncio.to_thread(protection.recover,state["api"])
                 if await asyncio.to_thread(active_check)!=source:
+                    if protection.plan:
+                        raise ValueError()
                     protection.reset("Disabled. Home changed.")
                     state["message"]="Home account changed. Stop recording and select the thermostat again."
                     return
                 values = await asyncio.to_thread(sample,state["api"],key,schema)
+                if protection.plan and values.get("beca_power") == 0:
+                    protection.cancel("Manual power off observed. Check target when you turn it on.")
                 t = int(time.time())
                 archive = History()
                 with closing(archive.db):
                     record(archive,source,key,values,t)
-                await asyncio.to_thread(protection.tick,state["api"],values)
+                if not pending:
+                    await asyncio.to_thread(protection.tick,state["api"],values)
                 message = ("Thermostat offline. Checking every two minutes." if not values["beca_online"]
                            else f"Online. Recorded {len(values)-1} verified fields.")
                 state.update(message=message, last=t)
             except Exception:
                 if protection.armed:
                     protection.reset("Disabled after a read failure.")
-                state["message"]="Read delayed. Check Smart Life and the Home feed. Retrying in two minutes."
-        await asyncio.sleep(120)
+                state["message"]=("Recovery pending. Retrying Smart Life in 30 seconds."
+                                  if protection.plan else "Read delayed. Check Smart Life and the Home feed. Retrying in two minutes.")
+        delay = 120
+        if protection.plan:
+            remaining = protection.plan["due"]-time.time()
+            delay = min(30,max(1,remaining)) if remaining > 0 else 30
+        try:
+            await asyncio.wait_for(wake.wait(), timeout=delay)
+        except asyncio.TimeoutError:
+            pass
+        wake.clear()
 
 
 def save_connection(state):
@@ -237,19 +256,22 @@ def create(store=None):
         async with lock:
             op = req.match_info["op"]
             try:
-                if op in ("test-off","arm","disarm"):
+                if op in ("test-pause","arm","disarm"):
                     control = state.get("protection")
                     if not control or not state.get("task") or state["task"].done():
                         raise web.HTTPConflict()
-                    if op != "disarm" and (form.get("nonce") != control.nonce or
+                    if op != "disarm" and (control.plan or form.get("nonce") != control.nonce or
                             form.get("confirm") != "BAC-3000ALW" or
                             (op == "arm" and (not control.tested or control.armed)) or
-                            (op == "test-off" and control.tested)):
+                            (op == "test-pause" and control.tested)):
                         raise web.HTTPConflict()
-                    await asyncio.to_thread(control.action,state["api"],op)
+                    try:
+                        await asyncio.to_thread(control.action,state["api"],op)
+                    finally:
+                        state["wake"].set()
                 elif op=="disconnect":
                     if "protection" in state:
-                        state["protection"].reset("Disabled.")
+                        state["protection"].cancel("Disconnected. Check target manually.")
                     if not forget(state):
                         return await status(req)
                     state["remember"]=False
@@ -277,6 +299,8 @@ def create(store=None):
                         del state["pending"],state["png"]
                         op="refresh"
                 elif op=="stop" and "api" in state:
+                    if "protection" in state:
+                        state["protection"].cancel("Recording stopped. Check target manually.")
                     await stop()
                     state.update(saved_key=None,source=None)
                     save_connection(state)

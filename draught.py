@@ -1,6 +1,8 @@
-"""One supervised, time-limited permission to turn off the selected fan coil."""
+"""One supervised, time-limited permission to pause the selected fan coil."""
 from contextlib import closing, contextmanager
 import hashlib
+import json
+from warmup import forecast
 import secrets
 import time
 
@@ -56,9 +58,7 @@ def inspect(api, key):
         return data["result"]
 
     spec = read(f"/v1.1/m/life/{key}/specifications")
-    switches = [f for f in spec["functions"] if f["code"] == "switch"]
-    if len(switches) != 1 or switches[0]["type"].lower() not in ("bool","boolean"):
-        raise ValueError()
+    writable, = [f for f in spec["functions"] if f["code"] == "temp_set"]
     item, = read("/v1.0/m/life/ha/devices/detail", {"devIds":key})
     if (item["id"] != key or item["online"] is not True or not item["product_id"]
             or item["category"] not in ("wk","wkf")
@@ -71,14 +71,23 @@ def inspect(api, key):
     if any(_metadata(schema,k)[1].get("unit","").strip().upper() not in ("C","\u00b0C","\u2103")
            for k in ("temp_set","temp_current")):
         raise ValueError()
-    return (key, item["product_id"], item["category"], item.get("model")), decode(status,schema)
+    kind, meta = _metadata(schema,"temp_set")
+    wkind, write = _metadata({"temp_set":writable},"temp_set")
+    if (kind not in ("integer","value") or wkind not in ("integer","value")
+            or any(meta.get(k) != write.get(k) for k in ("scale","unit","step","min","max"))):
+        raise ValueError()
+    values = decode(status,schema)
+    if "beca_target" not in values or "beca_power" not in values:
+        raise ValueError()
+    return (key,item["product_id"],item["category"],item.get("model"),
+            meta["scale"],meta["min"],meta["max"],meta.get("step",1)), values
 
 
 def settings(values):
     mode = next((k for k in ("hot","heat","heating") if values.get("beca_mode_"+k)), None)
     fan = next((k for k in ("low","mid","medium","high") if values.get("beca_fan_"+k)), None)
     if not (mode and fan and values.get("beca_online",1) == 1 and values.get("beca_power") == 1
-            and 19 <= values["beca_room"] < values["beca_target"] <= 30):
+            and 20 <= values["beca_room"] < values["beca_target"] <= 30):
         raise ValueError()
     return mode, fan, values["beca_target"]
 
@@ -86,7 +95,20 @@ def settings(values):
 class Guard:
     def __init__(self, key, src):
         self.key, self.src = key, src
-        self.reset("Monitoring only. No permission to switch off.")
+        self.device = hashlib.sha256((src+"|"+key).encode()).hexdigest()
+        self.plan = None
+        self.clock = None
+        self.stats = {}
+        self.reset("Monitoring only.")
+        with closing_history() as h, h.db:
+            h.db.execute("""CREATE TABLE IF NOT EXISTS beca_pauses
+                (device TEXT PRIMARY KEY, payload TEXT)""")
+            h.db.execute("""CREATE TABLE IF NOT EXISTS beca_actions
+                (t INTEGER, device TEXT, reason TEXT, outcome TEXT)""")
+            row = h.db.execute("SELECT payload FROM beca_pauses WHERE device=?", (self.device,)).fetchone()
+            if row:
+                self.plan = json.loads(row[0])
+                self.message = "Checking saved target recovery."
 
     def reset(self, message):
         self.nonce = secrets.token_urlsafe(24)
@@ -94,8 +116,10 @@ class Guard:
         self.tested = self.armed = self.expires = self.deadline = None
 
     def status(self):
+        plan = self.plan
         return dict(nonce=self.nonce, message=self.message, tested=bool(self.tested),
-                    until=self.expires)
+                    until=self.expires, warmup=self.stats, policy="target",
+                    restore_at=plan["due"] if plan else None)
 
     def verify(self, api):
         if active_check() != self.src:
@@ -104,8 +128,12 @@ class Guard:
         return identity, settings(values)
 
     def action(self, api, op):
+        if self.plan:
+            if op == "disarm":
+                self.recover(api, force=True)
+            return
         previous = self.tested
-        self.reset("Disabled. Check Home, device identity, writable switch, heating, fixed fan and temperatures.")
+        self.reset("Disabled. Check Home, device identity, writable target, heating, fixed fan and temperatures.")
         if op == "disarm":
             self.message = "Disabled."
             return
@@ -113,9 +141,11 @@ class Guard:
         verified = self.verify(api)
         if time.monotonic()-started > 20:
             return
-        if op == "test-off":
-            self.off(api, verified, "test")
+        if op == "test-pause":
+            self.pause(api, verified, "test")
         elif op == "arm" and previous and previous == verified:
+            with closing_history() as h:
+                self.stats = forecast(h,self.src,int(time.time()))
             self.tested = verified
             self.armed = int(time.time())
             self.expires = self.armed + 8*3600
@@ -123,6 +153,9 @@ class Guard:
             self.message = "Armed once. Waiting for new paired readings."
 
     def tick(self, api, values):
+        if self.plan:
+            self.recover(api)
+            return
         if not self.armed:
             return
         try:
@@ -147,38 +180,101 @@ class Guard:
         except Exception:
             self.reset("Disabled. Thermostat settings changed or checks failed.")
             return
-        self.off(api, verified, "automatic")
+        self.pause(api, verified, "automatic")
 
-    def off(self, api, verified, reason):
-        expiry = self.expires
-        deadline = self.deadline
-        self.reset("Off outcome unknown. Check the thermostat directly. No retry.")
-        with closing_history() as h:
-            with h.db:
-                h.db.execute("""CREATE TABLE IF NOT EXISTS beca_actions
-                    (t INTEGER, device TEXT, reason TEXT, outcome TEXT)""")
-                event = h.db.execute("INSERT INTO beca_actions VALUES(?,?,?,?)",
-                    (int(time.time()), hashlib.sha256(self.key.encode()).hexdigest(),
-                     reason, "unknown")).lastrowid
-            if expiry and (int(time.time()) >= expiry or time.monotonic() >= deadline):
-                with h.db:
-                    h.db.execute("UPDATE beca_actions SET outcome='expired' WHERE rowid=?", (event,))
-                self.message = "Permission expired before sending."
-                return
-            reply = api.post(f"/v1.1/m/thing/{self.key}/commands", None,
-                             {"commands":[{"code":"switch","value":False}]})
-            if reply.get("success") is not True or reply.get("result") is not True:
-                return
-            time.sleep(2)
-            identity, values = inspect(api,self.key)
-            if identity != verified[0] or values.get("beca_power") != 0:
-                return
-            with h.db:
-                h.db.execute("UPDATE beca_actions SET outcome='reported off' WHERE rowid=?", (event,))
-            self.message = "Smart Life reports off. Check airflow. Restart manually when appropriate."
+    def commit(self, plan, outcome):
+        with closing_history() as h, h.db:
+            if plan:
+                h.db.execute("INSERT INTO beca_pauses VALUES(?,?)",(self.device,json.dumps(plan)))
+            else:
+                h.db.execute("DELETE FROM beca_pauses WHERE device=?", (self.device,))
+            h.db.execute("INSERT INTO beca_actions VALUES(?,?,?,?)",
+                         (int(time.time()), self.device, (plan or self.plan)["reason"], outcome))
+        self.plan = plan
+
+    def cancel(self, message):
+        if self.plan:
+            self.commit(None,message)
+        self.reset(message)
+
+    def send(self, api, identity, target):
+        raw = encode_target(identity,target)
+        reply = api.post(f"/v1.1/m/thing/{self.key}/commands", None,
+                         {"commands":[{"code":"temp_set","value":raw}]})
+        if reply.get("success") is not True or reply.get("result") is not True:
+            raise ValueError()
+        time.sleep(2)
+        actual, v = inspect(api,self.key)
+        return actual == identity and v["beca_power"] == 1 and v["beca_target"] == target
+
+    def pause(self, api, verified, reason):
+        expiry, deadline = self.expires, self.deadline
+        self.test_identity = None
+        self.reset("No pause. Check the target range or current settings.")
+        identity, (mode, fan, original) = verified
+        current, values = inspect(api,self.key)
+        if current != identity or settings(values) != verified[1]:
+            return
+        temporary = max(19, int(values["beca_room"])-2)
+        encode_target(identity,temporary)
+        encode_target(identity,original)
+        now = int(time.time())
+        duration = 120 if reason == "test" else 1500
+        plan = dict(reason=reason, start=now, due=now+duration, mode=mode, fan=fan,
+                    original=original, temporary=temporary,
+                    identity=hashlib.sha256(repr(identity).encode()).hexdigest())
+        self.clock = time.monotonic()+duration
+        self.commit(plan,"target requested")
+        if expiry and (int(time.time()) >= expiry or time.monotonic() >= deadline):
+            self.cancel("Permission expired before sending.")
+            return
+        self.message = "Pause unconfirmed. Checking for a temporary target."
+        if self.send(api,identity,temporary):
+            self.message = f"Temporary target {temporary} C. Previous target {original:g} C."
             if reason == "test":
-                self.tested = verified
+                self.test_identity = verified
 
+    def recover(self, api, force=False):
+        plan = self.plan
+        now = int(time.time())
+        if now-plan["start"] > 8*3600:
+            self.cancel("Recovery too old. Check the target manually.")
+            return
+        due = (force or now >= plan["due"] or now < plan["start"]
+               or (self.clock is not None and time.monotonic() >= self.clock))
+        why = "requested" if force else "timer"
+        if not due and plan["reason"] == "automatic":
+            try:
+                with closing_history() as h:
+                    self.stats = forecast(h,self.src,now)
+                why = self.stats.get("ready")
+            except Exception:
+                # A forecast failure must not mask a manual override.
+                why = None
+        identity, v = inspect(api,self.key)
+        if (hashlib.sha256(repr(identity).encode()).hexdigest() != plan["identity"]
+                or v["beca_power"] != 1 or v["beca_target"] != plan["temporary"]
+                or not v.get("beca_mode_"+plan["mode"]) or not v.get("beca_fan_"+plan["fan"])):
+            self.cancel("Recovery cancelled. Power, device or settings changed. Check the target.")
+            return
+        if not why and v.get("beca_room",0) > plan["temporary"]+.5:
+            return
+        self.message = "Restoration unconfirmed. Checking the device again."
+        if self.send(api,identity,plan["original"]):
+            self.cancel("Target restored after "+(why or "room cooling")+".")
+            if plan["reason"] == "test" and not force and getattr(self,"test_identity",None):
+                self.tested = self.test_identity
+                self.test_identity = None
+                self.message = "Test target restored. Verify the fan stopped and resumed before arming."
+
+
+def encode_target(identity, target):
+    scale, low, high, step = identity[-4:]
+    raw = round(target*10**scale)
+    if not (19 <= target <= 30 and low <= raw <= high and (raw-low)%step == 0
+            and raw/10**scale == target):
+        raise ValueError()
+    return raw
 
 
 @contextmanager

@@ -75,7 +75,7 @@ html[data-mode=dark]{color-scheme:dark;--bg:#0e1a20;--paper:#162730;--ink:#ecf7f
 </section>
 <details open id=monitorPanel hidden><summary id=monitorSummary>Local database and services</summary><div id=monitorInfo></div></details>
 </main>
-<footer class=sub>System readings do not establish fan-coil inlet temperature or airflow. Heating mode is not proof of heat delivery. Optional BECA shutdown is configured locally in Smart Life setup.</footer>
+<footer class=sub>System readings do not establish fan-coil inlet temperature or airflow. Heating mode is not proof of heat delivery. Optional BECA fan pause is configured locally in Smart Life setup.</footer>
 <script>
 'use strict'
 const $=id=>document.getElementById(id),fmt=(t,date=true)=>new Date(t*1000).toLocaleString('en-GB',{timeZone:'Europe/Madrid',...(date?{day:'2-digit',month:'short'}:{}),hour:'2-digit',minute:'2-digit'}),now=()=>Math.floor(Date.now()/1000)

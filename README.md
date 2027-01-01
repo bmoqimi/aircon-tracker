@@ -2,7 +2,7 @@
 
 Run a local, read-only Mitsubishi Ecodan tracker on Windows. Use the incident button when a fan coil starts blowing cold air. Compare the timestamp with reported operating periods and temperature history. No Home Assistant, equipment control or third-party dashboard is required.
 
-The optional [BECA draught protection](THERMOSTAT.md#draught-protection) is disabled by default. Local commissioning can permit one thermostat shutdown. The tracker cannot turn it back on.
+The optional [BECA draught protection](THERMOSTAT.md#draught-protection) is disabled by default. After a supervised test, it can temporarily lower and restore the target. It never commands thermostat power.
 
 ## One portal
 
