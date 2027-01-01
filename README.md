@@ -2,6 +2,8 @@
 
 Run a local, read-only Mitsubishi Ecodan tracker on Windows. Use the incident button when a fan coil starts blowing cold air. Compare the timestamp with reported operating periods and temperature history. No Home Assistant, equipment control or third-party dashboard is required.
 
+The optional [BECA draught protection](THERMOSTAT.md#draught-protection) is disabled by default. Local commissioning can permit one thermostat shutdown. The tracker cannot turn it back on.
+
 ## One portal
 
 Open [the portal](http://127.0.0.1:18793/) on this PC. Overview, Xiaomi, Smart Life and Health share one web process on port 18793. The Health tab shows the last watchdog check. LAN devices can view readings and export history. Account setup and health details stay on this PC.

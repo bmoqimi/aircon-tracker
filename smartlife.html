@@ -5,7 +5,7 @@
 </style>
 <link rel="stylesheet" href="/portal.css"><body class="portal-form"><nav class="portal" aria-label="Portal"><a href="/">Overview</a><a href="/xiaomi/">Xiaomi</a><a aria-current="page" href="/smartlife/">Smart Life</a><a href="/#health">Health</a></nav>
 <h1>Bedroom fan coil</h1>
-<p>Link Smart Life now. You can add the replacement Beca thermostat later. The tracker reads status only and sends no equipment commands.</p>
+<p>Link Smart Life now. You can add the replacement Beca thermostat later. Recording alone grants no permission to switch off.</p>
 <section>
 <form id=login>
 <label for=code><b>Smart Life User Code</b></label>
@@ -26,10 +26,36 @@
 <button id=disconnect hidden>Disconnect</button>
 </section>
 <p><small>Without Remember, closing the reader requires a fresh login. Closing this tab leaves collection running. Disconnect removes the local session. Device measurements stay in the archive. Revoke sharing separately in the app if needed.</small></p>
+<section>
+<h2>Draught protection</h2>
+<p id=guardState role=status>Checking status.</p>
+<div id=controls hidden>
+<p>For BAC-3000ALW only. Confirm compatibility with your installer. Use heating with a fixed fan speed and a target above room temperature. The room must be at least 19 &deg;C.</p>
+<p>The test and automatic shutdown turn off the whole thermostat. Heating may stay off indefinitely. The tracker cannot restart it. Only proceed while present and able to restore heat.</p>
+<p>After a successful test, verify that airflow stopped and manually restart with the same settings. Arming allows one shutdown in the next 8 hours, even if you close this tab. The rule uses falling outlet temperatures during idle or hot water. It cannot measure airflow.</p>
+<button id=test-off>Test now &mdash; switch off</button>
+<button id=arm>Arm once for 8 hours</button>
+<button id=disarm>Disable and clear test</button>
+</div></section>
 <script>
 const $=id=>document.getElementById(id)
+let permit='',unit=''
+for(const op of ['test-off','arm'])$(op).onclick=()=>{
+ const question=op==='test-off'?'Installer confirmed BAC-3000ALW compatibility and safe loss of heat. Switch off now?':'I verified that the fan stopped and manually restarted the same unit. Allow one automatic shutdown within 8 hours?'
+ if(confirm(unit+' / '+question))run(op,{nonce:permit,confirm:'BAC-3000ALW'})
+}
+$('disarm').onclick=()=>run('disarm')
 let busy=false,previous=''
 function draw(s){
+ const g=s.protection
+ $('controls').hidden=!g
+ unit=s.devices[s.selected]?.[0]||''
+ permit=g?.nonce||''
+ $('guardState').textContent=g?unit+' / '+g.message+(g.until?' Expires '+new Date(g.until*1000).toLocaleString():''):
+  ('protection' in s?'Disabled. Select a thermostat to begin.':'Restart the tracker at your next Windows sign-in to load protection.')
+ $('test-off').hidden=!!g?.tested
+ $('arm').hidden=!g?.tested||!!g.until
+ $('disarm').hidden=!g?.tested
  $('storage').textContent=s.storage||''
  $('message').textContent=s.message
  $('login').hidden=s.linked||s.qr
@@ -59,7 +85,7 @@ async function run(path='status',values={}){
   const res=await fetch(path,path==='status'?{}:{method:'POST',body:new URLSearchParams(values)})
   if(!res.ok)throw Error()
   draw(await res.json())
- }catch{$('message').textContent='Request failed. Check the local reader and try again.'}
+ }catch{$('controls').hidden=true;$('guardState').textContent='Status unknown. Check the thermostat directly.';$('message').textContent='Request failed. Check the local reader.'}
  finally{busy=false;buttons.forEach(b=>b.disabled=false)}
 }
 $('login').onsubmit=e=>{e.preventDefault();const code=$('code').value.trim();$('code').value='';run('qr',{code,remember:$('remember').checked?'yes':'no'})}

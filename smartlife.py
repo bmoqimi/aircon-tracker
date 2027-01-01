@@ -11,6 +11,7 @@ import time
 
 from aiohttp import web
 from beca_values import decode
+from draught import Guard
 from history import History
 from xiaomi_gateway import active_check
 from reader_session import SessionFile, remember, forget
@@ -102,21 +103,28 @@ def record(history, source, key, values, t):
 
 async def poll(state, key, source):
     schema = {}
+    protection = state["protection"] = Guard(key,source)
+    lock = state.setdefault("control_lock", asyncio.Lock())
     while True:
-        try:
-            if await asyncio.to_thread(active_check)!=source:
-                state["message"]="Home account changed. Stop recording and select the thermostat again."
-                return
-            values = await asyncio.to_thread(sample,state["api"],key,schema)
-            t = int(time.time())
-            archive = History()
-            with closing(archive.db):
-                record(archive,source,key,values,t)
-            message = ("Thermostat offline. Checking every two minutes." if not values["beca_online"]
-                       else f"Online. Recorded {len(values)-1} verified fields.")
-            state.update(message=message, last=t)
-        except Exception:
-            state["message"]="Read delayed. Check Smart Life and the Home feed. Retrying in two minutes."
+        async with lock:
+            try:
+                if await asyncio.to_thread(active_check)!=source:
+                    protection.reset("Disabled. Home changed.")
+                    state["message"]="Home account changed. Stop recording and select the thermostat again."
+                    return
+                values = await asyncio.to_thread(sample,state["api"],key,schema)
+                t = int(time.time())
+                archive = History()
+                with closing(archive.db):
+                    record(archive,source,key,values,t)
+                await asyncio.to_thread(protection.tick,state["api"],values)
+                message = ("Thermostat offline. Checking every two minutes." if not values["beca_online"]
+                           else f"Online. Recorded {len(values)-1} verified fields.")
+                state.update(message=message, last=t)
+            except Exception:
+                if protection.armed:
+                    protection.reset("Disabled after a read failure.")
+                state["message"]="Read delayed. Check Smart Life and the Home feed. Retrying in two minutes."
         await asyncio.sleep(120)
 
 
@@ -188,7 +196,7 @@ def restore(state):
 
 def create(store=None):
     state = {"devices":[], "message":"Ready to link Smart Life.","store":store}
-    lock = asyncio.Lock()
+    lock = state["control_lock"] = asyncio.Lock()
 
     @web.middleware
     async def guard(req, handler):
@@ -208,6 +216,7 @@ def create(store=None):
         return web.json_response(dict(linked="api" in state,qr="png" in state,
             devices=[list(d) for _,d in state["devices"]],message=state["message"],
             selected=state.get("selected"),last=state.get("last"),storage=state.get("storage",""),
+            protection=state["protection"].status() if "protection" in state else None,
             restoring="task" in state and "selected" not in state))
 
     async def image(req):
@@ -219,6 +228,7 @@ def create(store=None):
         if task:=state.pop("task",None):
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
+        state.pop("protection",None)
         state.pop("selected",None)
         state.pop("last",None)
 
@@ -227,13 +237,25 @@ def create(store=None):
         async with lock:
             op = req.match_info["op"]
             try:
-                if op=="disconnect":
+                if op in ("test-off","arm","disarm"):
+                    control = state.get("protection")
+                    if not control or not state.get("task") or state["task"].done():
+                        raise web.HTTPConflict()
+                    if op != "disarm" and (form.get("nonce") != control.nonce or
+                            form.get("confirm") != "BAC-3000ALW" or
+                            (op == "arm" and (not control.tested or control.armed)) or
+                            (op == "test-off" and control.tested)):
+                        raise web.HTTPConflict()
+                    await asyncio.to_thread(control.action,state["api"],op)
+                elif op=="disconnect":
+                    if "protection" in state:
+                        state["protection"].reset("Disabled.")
                     if not forget(state):
                         return await status(req)
                     state["remember"]=False
                     await stop()
                     state.clear()
-                    state.update(devices=[],message="Local connection closed.",store=store)
+                    state.update(control_lock=lock,devices=[],message="Local connection closed.",store=store)
                 elif op=="qr" and "api" not in state:
                     code=form.get("code","").strip()
                     if not re.fullmatch("[a-zA-Z0-9_-]{4,64}",code):
@@ -282,7 +304,7 @@ def create(store=None):
                 state["message"]={"qr":"QR request failed. Check your Smart Life User Code.",
                     "select":"Check that the Home feed is active and try again.",
                     "refresh":"Discovery failed. The connection is retained. Retry refresh.",
-                    "check":"Could not confirm approval. Retry or request a new QR."}.get(op,"Please retry.")
+                    "check":"Could not confirm approval. Retry or request a new QR."}.get(op,"Check the device and protection status before proceeding.")
             return await status(req)
 
     async def cleanup(app):
